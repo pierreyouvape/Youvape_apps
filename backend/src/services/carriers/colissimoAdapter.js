@@ -65,8 +65,10 @@ const groupe = (pays, cap) => Object.fromEntries(pays.split(' ').map(p => [p, ca
  *
  * Recopié de `resources/capabilitiesByCountryFR.json` du plugin officiel, zones
  * ZFR, Z1 à Z4, OM1 et OM2. Un pays absent n'est pas deviné : il est refusé.
- * Saint-Martin (MF) est écarté exprès, ses capacités dépendant d'un calcul
- * intra-DOM que la boutique ne fait pas.
+ * Saint-Martin (MF) : le plugin le met à part pour un calcul « intra-DOM » qui
+ * ne vaut que pour un EXPÉDITEUR situé outre-mer. Depuis la métropole, il se
+ * traite comme Saint-Barthélemy (COM, CN23). Écarté jusqu'au 30/11/2026, il
+ * bloquait au packing la commande 1281257, que la plateforme Colissimo acceptait.
  *
  * `null` = service indisponible vers ce pays. Exemple qui explique les
  * dénominations du site : la livraison SANS signature n'existe pas vers
@@ -83,7 +85,7 @@ const DESTINATIONS = {
   ...groupe('GB GG GI IM JE SM VA SX FO GL LI AL AM AZ BA BY DZ GE IC IS MA MD ME MK NO RS TN TR UA',
     D(null, 'DOS', false, true)),
   // Outre-mer : codes propres, et CN23 systématique.
-  ...groupe('BL GF GP MQ PM RE YT NC PF TF WF', D('COM', 'CDS', false, true))
+  ...groupe('BL MF GF GP MQ PM RE YT NC PF TF WF', D('COM', 'CDS', false, true))
 };
 
 // Pays où la livraison avec signature peut passer par le réseau postal

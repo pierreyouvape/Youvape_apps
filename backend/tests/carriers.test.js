@@ -714,7 +714,7 @@ test('« Colissimo Domicile » vers la France : DOM, sans CN23', () => {
 });
 
 test('la MÊME dénomination vers l\'outre-mer : COM, et CN23 obligatoire', () => {
-  for (const pays of ['GF', 'GP', 'MQ', 'RE', 'PF']) {
+  for (const pays of ['GF', 'GP', 'MQ', 'RE', 'PF', 'BL', 'MF']) {
     assert.strictEqual(dest('domicile', pays).productCode, 'COM', pays);
     assert.strictEqual(dest('domicile', pays).cn23, true, pays);
   }
@@ -775,7 +775,7 @@ test('un pays sans aucun service reste refusé', () => {
 });
 
 test('un pays hors matrice est refusé, pas deviné', () => {
-  for (const pays of ['US', 'XX', '', 'MF']) {
+  for (const pays of ['US', 'XX', '']) {
     assert.throws(() => dest('domicile', pays), /pas pris en charge/, `« ${pays} »`);
   }
 });
