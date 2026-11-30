@@ -7,6 +7,43 @@ import LinkedTasks from './LinkedTasks';
 
 const label = { fontSize: 12, fontWeight: 800, color: 'var(--tk-muted)', textTransform: 'uppercase', marginBottom: 6 };
 
+/** Lien de la tâche : bouton « Modifier » explicite, champ en entier pour coller un nouveau lien. */
+function LinkField({ value, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value || '');
+  const start = () => { setDraft(value || ''); setEditing(true); };
+  const commit = () => {
+    setEditing(false);
+    if (draft.trim() !== (value || '').trim()) onSave(draft.trim());
+  };
+  const small = { fontSize: 13, fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit', whiteSpace: 'nowrap' };
+  if (editing) {
+    return (
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="https://…"
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); }}
+          style={{ ...inputStyle, padding: '5px 8px', flex: 1, minWidth: 0 }} />
+        <button type="button" style={btn(true)} onMouseDown={(e) => e.preventDefault()} onClick={commit}>OK</button>
+        <button type="button" style={btn()} onClick={() => setEditing(false)}>Annuler</button>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
+      {value ? (
+        <a href={value} target="_blank" rel="noreferrer" title={value}
+          style={{ fontSize: 14, color: 'var(--tk-link)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {value}
+        </a>
+      ) : (
+        <button type="button" onClick={start} style={{ ...small, fontWeight: 400, color: 'var(--tk-muted)', flex: 1, textAlign: 'left' }}>Ajouter un lien</button>
+      )}
+      {value && <button type="button" onClick={start} style={{ ...small, color: 'var(--tk-sub)' }} title="Modifier le lien">✎ Modifier</button>}
+    </div>
+  );
+}
+
 /** Fenêtre large d'une tâche : champs, étapes, commentaires, journal. */
 export default function TaskModal({ taskId, members, labels, boards, canWrite, onClose, onChanged, focusUserId, onOpenTask }) {
   const [task, setTask] = useState(null);
@@ -67,14 +104,10 @@ export default function TaskModal({ taskId, members, labels, boards, canWrite, o
               <button type="button" onClick={onClose} title="Fermer" style={{ background: 'none', border: 'none', fontSize: 26, lineHeight: 1, color: 'var(--tk-muted)', cursor: 'pointer' }}>×</button>
             </div>
 
-            <div style={{ padding: '16px 22px', display: 'grid', gridTemplateColumns: '2fr 1.4fr 1fr 1fr', gap: 16 }}>
-              <div>
+            <div style={{ padding: '16px 22px', display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
+              <div style={{ minWidth: 0 }}>
                 <div style={label}>Lien</div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <InlineText value={task.link_url} placeholder="Ajouter un lien" onSave={(link_url) => save({ link_url })}
-                    style={{ fontSize: 14, color: 'var(--tk-link)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
-                  {task.link_url && <a href={task.link_url} target="_blank" rel="noreferrer" style={{ fontSize: 13, fontWeight: 700 }}>Ouvrir ↗</a>}
-                </div>
+                <LinkField value={task.link_url} onSave={(link_url) => save({ link_url })} />
               </div>
               <div>
                 <div style={label}>Étiquettes</div>
