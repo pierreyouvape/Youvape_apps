@@ -896,6 +896,17 @@ async function updatePayment(req, res) {
   }
 }
 
+/** PUT /api/supplier-invoices/payments/redate — redater les règlements de plusieurs documents. */
+async function redatePayments(req, res) {
+  try {
+    const { document_ids: documentIds, paid_at: paidAt } = req.body;
+    return res.json(await supplierDocumentModel.redatePaymentsOfDocuments(documentIds, paidAt));
+  } catch (error) {
+    console.error('[supplier-invoices] redatage de règlements :', error.message);
+    return res.status(400).json({ error: error.message || 'Erreur serveur' });
+  }
+}
+
 /**
  * DELETE /api/supplier-invoices/payments/:id — supprimer un règlement.
  *
@@ -1033,6 +1044,7 @@ module.exports = {
   deleteDocument,
   createPayment,
   updatePayment,
+  redatePayments,
   deletePayment,
   listPayments,
   listUnpaid,

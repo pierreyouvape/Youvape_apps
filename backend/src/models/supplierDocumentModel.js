@@ -629,6 +629,39 @@ async function updatePayment(id, { method, paidAt, reference }, db = pool) {
   return rows[0] || null;
 }
 
+/**
+ * Redate en masse les règlements imputés à des documents (case cochée sur des
+ * factures déjà payées, liste Factures). Seule la date bouge : moyen,
+ * référence et montant restent. Un règlement groupé porte une seule date —
+ * il se redate donc pour TOUTES ses factures, y compris celles qui n'étaient
+ * pas cochées ; on les renvoie pour que l'écran le dise.
+ */
+async function redatePaymentsOfDocuments(documentIds, paidAt, db = pool) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(paidAt))) throw new Error(`Date invalide : ${paidAt}`);
+  const ids = [...new Set((documentIds || []).map((x) => parseInt(x, 10)).filter(Number.isInteger))];
+  if (ids.length === 0) throw new Error('Aucun document sélectionné');
+  const { rows } = await db.query(
+    `WITH cibles AS (
+       SELECT DISTINCT a.payment_id FROM supplier_payment_allocations a
+        WHERE a.document_id = ANY($1::int[])
+     ), maj AS (
+       UPDATE supplier_payments p
+          SET paid_at = $2::date, updated_at = CURRENT_TIMESTAMP
+        WHERE p.id IN (SELECT payment_id FROM cibles)
+        RETURNING p.id
+     )
+     SELECT (SELECT count(*) FROM maj)::int AS payments,
+            (SELECT count(DISTINCT a.document_id) FROM supplier_payment_allocations a
+              WHERE a.payment_id IN (SELECT id FROM maj))::int AS documents,
+            (SELECT COALESCE(array_agg(DISTINCT d.number), '{}') FROM supplier_payment_allocations a
+               JOIN supplier_documents d ON d.id = a.document_id
+              WHERE a.payment_id IN (SELECT id FROM maj)
+                AND NOT (a.document_id = ANY($1::int[]))) AS also_redated`,
+    [ids, paidAt],
+  );
+  return rows[0];
+}
+
 /** Règlements d'un fournisseur, avec ce que chacun solde. */
 async function listPayments({ supplierId, method, from, to, limit = 100 } = {}, db = pool) {
   const where = [];
@@ -1177,6 +1210,7 @@ module.exports = {
   updateStatus,
   createPayment,
   updatePayment,
+  redatePaymentsOfDocuments,
   deletePayment,
   listPayments,
   listUnpaid,

@@ -1878,9 +1878,36 @@ function FilingTab({ suppliers, mobile, reloadKey, onSaved, initialDocId }) {
   );
   const chosenTotal = chosen.reduce((s, r) => s + Number(r.remaining_amount), 0);
 
-  // « Tout cocher » ne porte que sur les lignes visibles qui ont un reste à
-  // payer : les autres ont leur case désactivée et ne se règlent pas.
-  const selectable = rows.filter((r) => Math.abs(Number(r.remaining_amount) || 0) > 0.009);
+  // Documents DÉJÀ RÉGLÉS cochés : leur règlement se redate en masse (relevé
+  // Amex arrivé après coup, date saisie de travers). Une facture à 0 € soldée
+  // sans règlement n'a pas de date à changer : sa case reste fermée.
+  const chosenPaid = useMemo(
+    () => rows.filter((r) => selected[r.id] && Math.abs(Number(r.remaining_amount) || 0) <= 0.009 && r.paid_at),
+    [rows, selected],
+  );
+  const [redate, setRedate] = useState(new Date().toISOString().slice(0, 10));
+  const redatePaid = async () => {
+    setBusy(true); setError(null);
+    try {
+      const { data } = await axios.put(`${BASE}/payments/redate`, {
+        document_ids: chosenPaid.map((r) => r.id), paid_at: redate,
+      });
+      if (data.also_redated?.length) {
+        window.alert(`${data.payments} règlement(s) redaté(s). Règlements groupés : la nouvelle date vaut aussi pour `
+          + `${data.also_redated.join(', ')}.`);
+      }
+      setSelected({});
+      await load();
+      onSaved();
+    } catch (e) {
+      setError(e.response?.data?.error || e.message);
+    } finally { setBusy(false); }
+  };
+
+  // « Tout cocher » porte sur les lignes visibles qui ont un reste à payer ou
+  // un règlement à redater.
+  const cochable = (r) => Math.abs(Number(r.remaining_amount) || 0) > 0.009 || !!r.paid_at;
+  const selectable = rows.filter(cochable);
   const allChecked = selectable.length > 0 && selectable.every((r) => selected[r.id]);
   const someChecked = selectable.some((r) => selected[r.id]);
   const toggleAll = () => setSelected(allChecked ? {} : Object.fromEntries(selectable.map((r) => [r.id, true])));
@@ -2071,6 +2098,30 @@ function FilingTab({ suppliers, mobile, reloadKey, onSaved, initialDocId }) {
         </div>
       )}
 
+      {chosenPaid.length > 0 && (
+        <div style={{
+          display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end',
+          background: C.mainL, border: `1px solid ${C.main}`, borderRadius: 12, padding: 14,
+        }}>
+          <div style={{ minWidth: 190 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.mainD }}>
+              {chosenPaid.length} document{chosenPaid.length > 1 ? 's' : ''} déjà réglé{chosenPaid.length > 1 ? 's' : ''}
+            </div>
+            <div style={{ fontSize: 11.5, color: C.greyT, marginTop: 2 }}>
+              changer la date de leur règlement
+            </div>
+          </div>
+          <Field label="Nouvelle date de paiement" width={190}>
+            <input type="date" value={redate} onChange={(e) => setRedate(e.target.value)} style={inputStyle} />
+          </Field>
+          <div style={{ flex: 1 }} />
+          <Btn onClick={redatePaid} disabled={busy || !redate}>
+            {busy ? 'Enregistrement…' : 'Changer la date'}
+          </Btn>
+          <Btn variant="ghost" onClick={() => setSelected({})}>Annuler</Btn>
+        </div>
+      )}
+
       {tarifs.length > 0 && (
         <div style={{
           padding: 13, background: C.orangeL, color: C.orange, borderRadius: 10, fontSize: 13,
@@ -2100,7 +2151,7 @@ function FilingTab({ suppliers, mobile, reloadKey, onSaved, initialDocId }) {
                 <th style={{ ...th, width: 34 }}>
                   <input type="checkbox" checked={allChecked} disabled={selectable.length === 0}
                     ref={(el) => { if (el) el.indeterminate = someChecked && !allChecked; }}
-                    title={allChecked ? 'Tout décocher' : `Cocher les ${selectable.length} documents visibles à régler`}
+                    title={allChecked ? 'Tout décocher' : `Cocher les ${selectable.length} documents visibles (à régler ou à redater)`}
                     onChange={toggleAll} />
                 </th>
                 <th style={th}>Commande</th>
@@ -2132,8 +2183,10 @@ function FilingTab({ suppliers, mobile, reloadKey, onSaved, initialDocId }) {
                 return (
                   <tr key={r.id} style={{ cursor: 'pointer', background: selected[r.id] ? C.mainL : undefined }}>
                     <td style={td} onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" disabled={!reste} checked={!!selected[r.id]}
-                        title={reste ? 'Inclure dans un règlement' : 'Déjà réglée'}
+                      <input type="checkbox" disabled={!cochable(r)} checked={!!selected[r.id]}
+                        title={reste ? 'Inclure dans un règlement'
+                          : r.paid_at ? 'Déjà réglée — cocher pour changer la date du règlement'
+                            : 'Soldée sans règlement : aucune date à changer'}
                         onChange={(e) => setSelected({ ...selected, [r.id]: e.target.checked })} />
                     </td>
                     <td style={{ ...td, color: r.order_date ? C.dark : C.greyM }} onClick={() => openDetail(r.id)}>
