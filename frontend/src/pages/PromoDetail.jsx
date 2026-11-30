@@ -31,6 +31,15 @@ const int = (v) => new Intl.NumberFormat('fr-FR').format(parseInt(v, 10) || 0);
  */
 const effBrand = (it) => it?.sub_brand || it?.brand || null;
 const effCategory = (it) => it?.sub_category || it?.category || null;
+/** Texte normalisé pour la recherche : minuscules, sans accents. */
+const norm = (v) => (v || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Vrai si tous les mots de la recherche figurent dans le nom, le SKU, la marque ou l'id du produit. */
+const matchesSearch = (it, words) => {
+  if (words.length === 0) return true;
+  const hay = norm([it.display_name, it.parent_title, it.sku, it.brand, it.sub_brand,
+    it.wp_product_id, it.wp_parent_id].filter(Boolean).join(' '));
+  return words.every((w) => hay.includes(w));
+};
 /** Clé de règle WDR : taux entier ('10', '20'…) ou 'none' sans remise en place. */
 const wdrKey = (it) => (it?.wdr_percent ? String(it.wdr_percent) : 'none');
 
@@ -123,6 +132,7 @@ const PromoDetail = () => {
   const [brandFilter, setBrandFilter] = useState('');   // 'brand:X' | 'sub_brand:X'
   const [wdrFilter, setWdrFilter] = useState('');       // '' | 'none' | '10' | '20'…
   const [catFilter, setCatFilter] = useState('');       // 'category:X' | 'sub_category:X'
+  const [search, setSearch] = useState('');             // recherche libre : nom, SKU, marque, id
   const [sort, setSort] = useState({ key: null, dir: 'asc' }); // null = ordre d'ajout
   const [grouped, setGrouped] = useState(true);
   const [openGroups, setOpenGroups] = useState({}); // { [group_key]: true }
@@ -305,8 +315,14 @@ const PromoDetail = () => {
     return { key: null, dir: 'asc' }; // 3e clic : retour à l'ordre d'ajout
   });
 
+  const searchWords = useMemo(() => norm(search).split(/\s+/).filter(Boolean), [search]);
+  // Pendant une recherche, les groupes trouvés s'ouvrent d'office (sauf repli
+  // explicite) pour montrer directement la déclinaison concernée.
+  const isGroupOpen = (key) => (key in openGroups ? !!openGroups[key] : searchWords.length > 0);
+
   const visibleItems = useMemo(() => {
     let rows = items.filter((i) =>
+      matchesSearch(i, searchWords) &&
       (!brandFilter || effBrand(i) === brandFilter) &&
       (!catFilter || effCategory(i) === catFilter) &&
       (!wdrFilter || wdrKey(i) === wdrFilter));
@@ -325,7 +341,7 @@ const PromoDetail = () => {
       });
     }
     return rows;
-  }, [items, brandFilter, catFilter, wdrFilter, sort]);
+  }, [items, brandFilter, catFilter, wdrFilter, sort, searchWords]);
 
   /**
    * Regroupe les lignes visibles (voir `groupOf`). Les colonnes additives
@@ -769,6 +785,18 @@ const PromoDetail = () => {
                 style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: C.promo, color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
                 + Ajouter des produits
               </button>
+              <div style={{ position: 'relative' }}>
+                <input value={search} onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher un produit (nom, SKU, marque)…"
+                  title="Vérifier si un produit fait partie de cette opération"
+                  style={{ ...inputStyle, width: 280, paddingRight: search ? 26 : 9 }} />
+                {search && (
+                  <button onClick={() => setSearch('')} title="Effacer la recherche"
+                    style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: C.grisM, cursor: 'pointer', fontSize: 14, padding: 0 }}>
+                    ×
+                  </button>
+                )}
+              </div>
               <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)}
                 style={{ ...inputStyle, maxWidth: 230 }}>
                 <option value="">Toutes les marques</option>
@@ -790,15 +818,15 @@ const PromoDetail = () => {
               {grouped && groups.some((g) => g.count > 1) && (
                 <button
                   onClick={() => {
-                    const anyClosed = groups.some((g) => g.count > 1 && !openGroups[g.key]);
+                    const anyClosed = groups.some((g) => g.count > 1 && !isGroupOpen(g.key));
                     setOpenGroups(Object.fromEntries(groups.map((g) => [g.key, anyClosed])));
                   }}
                   style={{ padding: '8px 12px', borderRadius: 8, border: `1px solid ${C.grisCL}`, background: C.blanc, color: C.grisTF, fontSize: 12, cursor: 'pointer' }}>
-                  {groups.some((g) => g.count > 1 && !openGroups[g.key]) ? 'Tout déplier' : 'Tout replier'}
+                  {groups.some((g) => g.count > 1 && !isGroupOpen(g.key)) ? 'Tout déplier' : 'Tout replier'}
                 </button>
               )}
-              {(brandFilter || catFilter || wdrFilter || sort.key) && (
-                <button onClick={() => { setBrandFilter(''); setCatFilter(''); setWdrFilter(''); setSort({ key: null, dir: 'asc' }); }}
+              {(search || brandFilter || catFilter || wdrFilter || sort.key) && (
+                <button onClick={() => { setSearch(''); setBrandFilter(''); setCatFilter(''); setWdrFilter(''); setSort({ key: null, dir: 'asc' }); }}
                   style={{ padding: '8px 12px', borderRadius: 8, border: `1px solid ${C.grisCL}`, background: C.blanc, color: C.grisM, fontSize: 12, cursor: 'pointer' }}>
                   Réinitialiser
                 </button>
@@ -827,6 +855,16 @@ const PromoDetail = () => {
             {items.length === 0 ? (
               <div style={{ background: C.blanc, border: `1px dashed ${C.grisCL}`, borderRadius: 14, padding: 40, textAlign: 'center', color: C.grisM }}>
                 Aucun produit dans cette opération. Cliquez sur « Ajouter des produits » pour composer votre sélection.
+              </div>
+            ) : searchWords.length > 0 && visibleItems.length === 0 ? (
+              <div style={{ background: '#FEF2F2', border: `1px solid #FECACA`, borderRadius: 14, padding: 28, textAlign: 'center', color: C.rouge, fontSize: 14 }}>
+                <strong>« {search.trim()} »</strong> n'est pas concerné par cette opération
+                {(brandFilter || catFilter || wdrFilter) && (
+                  <div style={{ fontSize: 12, color: C.grisM, marginTop: 6 }}>
+                    (avec les filtres actifs — <button onClick={() => { setBrandFilter(''); setCatFilter(''); setWdrFilter(''); }}
+                      style={{ border: 'none', background: 'none', color: C.bleu, cursor: 'pointer', padding: 0, fontSize: 12, textDecoration: 'underline' }}>retirer les filtres</button>)
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ background: C.blanc, borderRadius: 14, border: `1px solid ${C.grisCL}`, overflow: 'auto' }}>
@@ -879,7 +917,7 @@ const PromoDetail = () => {
                       ? groups.map((g) => {
                           // Un produit non décliné ne mérite pas d'en-tête de groupe.
                           if (g.count === 1) return renderItemRow(g.items[0]);
-                          const open = !!openGroups[g.key];
+                          const open = isGroupOpen(g.key);
                           return (
                             <Fragment key={g.key}>
                               <tr
