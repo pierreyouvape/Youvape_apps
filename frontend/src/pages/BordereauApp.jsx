@@ -172,6 +172,10 @@ const BordereauApp = () => {
   const [chargementHistorique, setChargementHistorique] = useState(false);
   const [colisOuverts, setColisOuverts] = useState({}); // id bordereau -> colis
   const [reimpression, setReimpression] = useState(null);
+  // Colis à retirer du bordereau (commande annulée, étiquette non annulable)
+  const [retrait, setRetrait] = useState(null);
+  const [motifRetrait, setMotifRetrait] = useState('');
+  const [retraitEnCours, setRetraitEnCours] = useState(null);
 
   const chargerPending = useCallback(async (date) => {
     setLoading(true);
@@ -296,6 +300,23 @@ const BordereauApp = () => {
       setReimpression(null);
     }
   }, [token]);
+
+  /** Retire un colis du bordereau, ou l'y remet. */
+  const changerRetrait = useCallback(async (colis, retirer, motif = '') => {
+    setRetraitEnCours(colis.id);
+    try {
+      await axios.post(`${API_URL}/bordereaux/labels/${colis.id}/${retirer ? 'exclude' : 'include'}`,
+        retirer ? { reason: motif } : {}, authHeaders(token));
+      setRetrait(null);
+      setMotifRetrait('');
+      setResultat(null);
+      await chargerPending(since);
+    } catch (err) {
+      alert(err.response?.data?.userMessage || err.response?.data?.error || 'Modification impossible');
+    } finally {
+      setRetraitEnCours(null);
+    }
+  }, [token, since, chargerPending]);
 
   const totalADeposer = sections.reduce((n, s) => n + s.parcels.length, 0);
   const section = sections.find(s2 => cleSection(s2) === choix) || null;
@@ -475,6 +496,7 @@ const BordereauApp = () => {
                         <Th>Produit</Th>
                         <Th>Étiquetée</Th>
                         <Th>Par</Th>
+                        <Th align="right"></Th>
                       </tr>
                     </thead>
                     <tbody>
@@ -485,10 +507,47 @@ const BordereauApp = () => {
                           <Td color={C.greyT}>{p.method_code || '—'}</Td>
                           <Td color={C.greyT}>{fmtJour(p.created_at)} {fmtHeure(p.created_at)}</Td>
                           <Td color={C.greyT}>{p.packer_name || '—'}</Td>
+                          <Td align="right">
+                            <Btn variant="ghost" small onClick={() => { setRetrait(p); setMotifRetrait(''); }}
+                              title="Commande annulée : le colis ne part pas, il ne doit pas figurer sur le bordereau">
+                              Ne pas mettre dans le bordereau
+                            </Btn>
+                          </Td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {/* Colis retirés à la main : visibles, pour pouvoir les remettre. */}
+              {section.excluded?.length > 0 && (
+                <div style={{ borderTop: `1px solid ${C.greyB}`, background: C.grey, padding: '12px 18px' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: C.greyT, marginBottom: 8 }}>
+                    Retirés du bordereau ({section.excluded.length}) — ils ne partiront sur aucun bordereau
+                  </div>
+                  {section.excluded.map(p => (
+                    <div key={p.id} style={{
+                      display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+                      padding: '6px 0', fontSize: 13, color: C.dark,
+                    }}>
+                      <strong>#{p.order_number}</strong>
+                      <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12.5, color: C.greyT }}>
+                        {p.tracking_number}
+                      </span>
+                      <span style={{ color: C.greyT }}>
+                        retiré le {fmtJour(p.deposit_excluded_at)} {fmtHeure(p.deposit_excluded_at)}
+                        {p.deposit_excluded_by_name && ` par ${p.deposit_excluded_by_name}`}
+                        {p.deposit_excluded_reason && ` — ${p.deposit_excluded_reason}`}
+                      </span>
+                      <span style={{ marginLeft: 'auto' }}>
+                        <Btn variant="ghost" small onClick={() => changerRetrait(p, false)}
+                          disabled={retraitEnCours === p.id}>
+                          {retraitEnCours === p.id ? '…' : 'Remettre dans le bordereau'}
+                        </Btn>
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -609,6 +668,51 @@ const BordereauApp = () => {
           )}
         </div>
       </main>
+
+      {/* Retirer un colis du bordereau */}
+      {retrait && (
+        <div
+          onClick={() => setRetrait(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(15,23,42,0.55)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+          }}
+        >
+          <div onClick={e => e.stopPropagation()} style={{
+            background: C.white, borderRadius: 16, padding: '24px 26px',
+            width: 'min(520px, 100%)', boxShadow: '0 24px 60px rgba(0,0,0,0.32)',
+          }}>
+            <h3 style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 800, color: C.dark }}>
+              Ne pas mettre la commande #{retrait.order_number} dans le bordereau ?
+            </h3>
+            <p style={{ margin: '0 0 12px', fontSize: 13.5, color: C.dark, lineHeight: 1.55 }}>
+              Le colis <span style={{ fontFamily: 'ui-monospace, monospace' }}>{retrait.tracking_number}</span> ne
+              figurera sur aucun bordereau. L'étiquette n'est pas annulée chez le transporteur :
+              mettez-la de côté, elle ne doit pas partir.
+            </p>
+            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: C.dark, marginBottom: 6 }}>
+              Motif (facultatif)
+            </label>
+            <input
+              type="text"
+              value={motifRetrait}
+              maxLength={300}
+              placeholder="Commande annulée"
+              onChange={e => setMotifRetrait(e.target.value)}
+              style={{
+                width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 8,
+                border: `1px solid ${C.greyB}`, fontSize: 14, fontFamily: 'inherit', marginBottom: 20,
+              }}
+            />
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <Btn variant="ghost" onClick={() => setRetrait(null)}>Annuler</Btn>
+              <Btn onClick={() => changerRetrait(retrait, true, motifRetrait)} disabled={retraitEnCours === retrait.id}>
+                {retraitEnCours === retrait.id ? '…' : 'Retirer du bordereau'}
+              </Btn>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation — le nombre de bordereaux est annoncé AVANT d'agir */}
       {confirmation && (

@@ -47,6 +47,7 @@ const BASE_APP = `
                   TRIM(CONCAT_WS(' ', o.billing_first_name, o.billing_last_name))) AS customer_name,
          o.shipping_method,
          l.bordereau_id, b.bordereau_number, b.created_at AS bordereau_at,
+         l.deposit_excluded_at, l.deposit_excluded_reason, xu.name AS deposit_excluded_by_name,
          w.id AS wave_id, w.wave_number, w.picker_id, w.picker_name,
          inc.actions AS incidents,
          cc.object_code AS claim_object, cc.carrier_ticket AS claim_ticket, cc.created_at AS claim_at,
@@ -61,6 +62,7 @@ const BASE_APP = `
     LEFT JOIN orders o
       ON o.wp_order_id = CASE WHEN l.order_number ~ '^[0-9]{1,18}$' THEN l.order_number::bigint END
     LEFT JOIN shipment_bordereaux b ON b.id = l.bordereau_id
+    LEFT JOIN users xu ON xu.id = l.deposit_excluded_by
     LEFT JOIN LATERAL (
       SELECT pw.id, pw.wave_number,
              COALESCE(pw.picked_by, pw.assigned_to) AS picker_id, ku.name AS picker_name
@@ -103,6 +105,8 @@ const BASE_BMS = `
                   TRIM(CONCAT_WS(' ', o.billing_first_name, o.billing_last_name))) AS customer_name,
          COALESCE(o.shipping_method, b.method_description) AS shipping_method,
          NULL::int AS bordereau_id, NULL::varchar AS bordereau_number, NULL::timestamp AS bordereau_at,
+         NULL::timestamp AS deposit_excluded_at, NULL::text AS deposit_excluded_reason,
+         NULL::varchar AS deposit_excluded_by_name,
          NULL::int AS wave_id, NULL::varchar AS wave_number, NULL::int AS picker_id, NULL::varchar AS picker_name,
          NULL::varchar[] AS incidents,
          NULL::varchar AS claim_object, NULL::varchar AS claim_ticket, NULL::timestamptz AS claim_at,
@@ -120,6 +124,57 @@ const BASE_BMS = `
 
 const BASE = `${BASE_APP} UNION ALL ${BASE_BMS}`;
 
+/** « #1273687 » ou « SAV #9901384 » : on cherche ce qui suit le dièse. */
+const searchTerm = (raw) => String(raw || '').trim().replace(/^(sav\s*)?#\s*/i, '');
+
+/**
+ * Les colis qui répondent à une recherche, cherchés dans les tables brutes,
+ * AVANT tout l'enrichissement de BASE. Mêmes critères que les ILIKE de
+ * `buildWhere` : n° de commande, de suivi, nom du client (livraison, sinon
+ * facturation), ticket Chronopost, et pour un nombre le ticket SAV.
+ *
+ * Un nombre ne cherche pas dans les noms : aucun client ne s'appelle
+ * « 1280996 », et c'est la moitié du temps (scan des 200 000 commandes).
+ *
+ * @returns {Promise<string[]>} les `uid` ('a<id>' app, 'b<id>' BMS)
+ */
+const findSearchMatches = async (raw) => {
+  const q = searchTerm(raw);
+  if (!q) return [];
+  const numeric = /^\d{1,9}$/.test(q);
+  const params = [`%${q}%`];
+  if (numeric) params.push(Number(q));
+
+  const numCast = (col) => `CASE WHEN ${col} ~ '^[0-9]{1,18}$' THEN ${col}::bigint END`;
+  const ctes = [];
+  if (!numeric) {
+    ctes.push(`noms AS (
+      SELECT o.wp_order_id FROM orders o
+       WHERE COALESCE(NULLIF(TRIM(CONCAT_WS(' ', o.shipping_first_name, o.shipping_last_name)), ''),
+                      TRIM(CONCAT_WS(' ', o.billing_first_name, o.billing_last_name))) ILIKE $1)`);
+  } else {
+    ctes.push('sav AS (SELECT t.order_id FROM sav_tickets t WHERE t.id = $2)');
+  }
+  const extra = (col) => (numeric
+    ? `${col} IN (SELECT order_id FROM sav)`
+    : `${numCast(col)} IN (SELECT wp_order_id FROM noms)`);
+
+  const { rows } = await pool.query(
+    `WITH ${ctes.join(', ')}
+     SELECT 'a' || l.id AS uid FROM shipment_labels l
+       LEFT JOIN carrier_claims cc ON cc.label_id = l.id
+      WHERE l.order_number ILIKE $1 OR l.tracking_number ILIKE $1 OR cc.carrier_ticket ILIKE $1
+         ${numeric ? 'OR cc.sav_ticket_id = $2' : ''}
+         OR ${extra('l.order_number')}
+     UNION ALL
+     SELECT 'b' || b.bms_id FROM bms_shipments b
+      WHERE b.order_number ILIKE $1 OR b.tracking_number ILIKE $1
+         OR ${extra('b.order_number')}`,
+    params
+  );
+  return rows.map(r => r.uid);
+};
+
 /**
  * Filtres → clause WHERE sur la CTE `base`.
  *
@@ -127,18 +182,25 @@ const BASE = `${BASE_APP} UNION ALL ${BASE_BMS}`;
  * porte sur TOUT l'historique :
  * on cherche un colis précis sans savoir quand il est parti.
  *
+ * `matches` (uid des colis trouvés par `findSearchMatches`) remplace les ILIKE :
+ * posés sur la CTE, ils obligeaient Postgres à calculer vague, incidents et
+ * retours de ~50 000 colis avant de filtrer (14,6 s pour « 1280996 », mesuré le
+ * 30/11/2026). Un `uid = ANY(...)` descend jusqu'au scan des deux tables.
+ *
  * @param {object} f
  * @param {string[]} depositCarriers - transporteurs qui ont un bordereau : pour
  *        les autres (lettre suivie, retrait), « pas encore déposé » n'a pas de sens
  */
-const buildWhere = (f, depositCarriers, { withUser = true } = {}) => {
+const buildWhere = (f, depositCarriers, { withUser = true, matches = null } = {}) => {
   const conds = [];
   const params = [];
   const p = (v) => { params.push(v); return `$${params.length}`; };
 
   // « #1273687 » ou « SAV #9901384 » : on cherche ce qui suit le dièse.
-  const q = String(f.q || '').trim().replace(/^(sav\s*)?#\s*/i, '');
-  if (q) {
+  const q = searchTerm(f.q);
+  if (q && matches) {
+    conds.push(`uid = ANY(${p(matches)})`);
+  } else if (q) {
     const like = p(`%${q}%`);
     const recherche = [
       `order_number ILIKE ${like}`, `tracking_number ILIKE ${like}`, `customer_name ILIKE ${like}`,
@@ -177,8 +239,10 @@ const buildWhere = (f, depositCarriers, { withUser = true } = {}) => {
     case 'bms_pending': conds.push(`status = 'active' AND bms_ship_status = 'pending'`); break;
     case 'incident': conds.push('incidents IS NOT NULL'); break;
     // Un colis BMS part sur le manifeste BMS : il n'attend aucun bordereau de l'app.
+    // Un colis retiré du bordereau (commande annulée après l'étiquette) n'est pas « à déposer ».
     case 'not_deposited':
-      conds.push(`source = 'app' AND status = 'active' AND bordereau_id IS NULL AND carrier_code = ANY(${p(depositCarriers)})`);
+      conds.push(`source = 'app' AND status = 'active' AND bordereau_id IS NULL AND deposit_excluded_at IS NULL
+        AND carrier_code = ANY(${p(depositCarriers)})`);
       break;
     case 'bms': conds.push(`source = 'bms'`); break;
     case 'claimed': conds.push('claim_object IS NOT NULL'); break;
@@ -210,8 +274,9 @@ const buildWhere = (f, depositCarriers, { withUser = true } = {}) => {
  */
 const list = async (filters, depositCarriers) => {
   const page = Math.max(1, parseInt(filters.page, 10) || 1);
-  const { where, params } = buildWhere(filters, depositCarriers);
-  const sansUser = buildWhere(filters, depositCarriers, { withUser: false });
+  const matches = searchTerm(filters.q) ? await findSearchMatches(filters.q) : null;
+  const { where, params } = buildWhere(filters, depositCarriers, { matches });
+  const sansUser = buildWhere(filters, depositCarriers, { withUser: false, matches });
 
   const [rows, totals, byCarrier, users] = await Promise.all([
     pool.query(
@@ -345,4 +410,4 @@ const getDetail = async (id, source = 'app') => {
   };
 };
 
-module.exports = { list, getDetail, buildWhere, PAGE_SIZE };
+module.exports = { list, getDetail, buildWhere, findSearchMatches, PAGE_SIZE };

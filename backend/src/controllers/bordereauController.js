@@ -116,10 +116,11 @@ const listPending = async (req, res) => {
     const since = lireDate(req.query.since);
     const adapters = carriersWithDepositSlip();
 
-    const parcels = await bordereauModel.listPending({
-      carrierCodes: adapters.map(a => a.code),
-      since
-    });
+    const carrierCodes = adapters.map(a => a.code);
+    const [parcels, excluded] = await Promise.all([
+      bordereauModel.listPending({ carrierCodes, since }),
+      bordereauModel.listExcluded({ carrierCodes, since })
+    ]);
 
     // Une section par CONTRAT, et pas par transporteur : un bordereau ne porte
     // que les colis d'un seul contrat (Chronopost en aura deux au lot 3). Une
@@ -127,7 +128,8 @@ const listPending = async (req, res) => {
     // sans moyen de les déposer.
     const sections = adapters.flatMap(adapter => {
       const siens = parcels.filter(p => p.carrier_code === adapter.code);
-      const contrats = [...new Set(siens.map(p => p.account_code))];
+      const retires = excluded.filter(p => p.carrier_code === adapter.code);
+      const contrats = [...new Set([...siens, ...retires].map(p => p.account_code))];
       // Aucun colis : la section s'affiche quand même, vide. « 0 colis à
       // déposer » est une information ; une section absente laisserait croire
       // à une panne.
@@ -143,6 +145,9 @@ const listPending = async (req, res) => {
           kind,
           maxParcels: maxParcels || null,
           parcels: aDeposer,
+          // Retirés à la main (commande annulée, étiquette impossible à annuler) :
+          // affichés à part, pour pouvoir les remettre.
+          excluded: retires.filter(p => p.account_code === accountCode),
           // Sans limite, un seul document quel que soit le nombre de colis.
           bordereauCount: maxParcels ? Math.ceil(aDeposer.length / maxParcels) : (aDeposer.length ? 1 : 0)
         };
@@ -398,6 +403,79 @@ const listHistory = async (req, res) => {
   }
 };
 
+/**
+ * Retirer un colis du bordereau, ou l'y remettre.
+ *
+ * POST /api/bordereaux/labels/:labelId/exclude  { reason? }
+ * POST /api/bordereaux/labels/:labelId/include
+ *
+ * Pour une commande annulée dont l'étiquette ne s'annule pas (Mondial Relay) :
+ * le colis ne part pas, il ne doit pas figurer sur le papier que le chauffeur
+ * signe. Le verrou de génération est pris, comme pour générer : un colis retiré
+ * pendant qu'un bordereau se produit pourrait déjà être sur le papier.
+ */
+const setExclusion = (exclude) => async (req, res) => {
+  let verrou = null;
+  try {
+    const id = parseInt(req.params.labelId, 10);
+    if (!id) return res.status(400).json({ error: 'Identifiant invalide' });
+
+    verrou = await pool.connect();
+    const { rows: [{ pris }] } = await verrou.query(
+      'SELECT pg_try_advisory_lock($1) AS pris', [VERROU_GENERATION]
+    );
+    if (!pris) {
+      verrou.release();
+      verrou = null;
+      return res.status(409).json({
+        error: 'Génération de bordereau en cours',
+        userMessage: 'Un bordereau est en cours de génération : réessayez dans quelques secondes.'
+      });
+    }
+
+    const reason = String(req.body?.reason || '').trim().slice(0, 300) || null;
+    const row = exclude
+      ? await bordereauModel.excludeLabel(id, { userId: req.user?.id, reason })
+      : await bordereauModel.includeLabel(id);
+
+    if (!row) {
+      return res.status(409).json({
+        error: 'Colis non modifiable',
+        userMessage: exclude
+          ? "Ce colis est déjà sur un bordereau, déjà retiré, ou son étiquette est annulée."
+          : "Ce colis n'est pas retiré du bordereau, ou il est déjà déposé."
+      });
+    }
+
+    console.log(`[${LOG_TAG}] Colis #${row.order_number} (${row.tracking_number}) `
+      + `${exclude ? 'retiré du' : 'remis dans le'} bordereau par ${req.user?.email || '?'}`
+      + (exclude && reason ? ` — ${reason}` : ''));
+    res.json({ ok: true, id: row.id, excluded: exclude });
+  } catch (error) {
+    console.error(`[${LOG_TAG}] Erreur ${exclude ? 'exclude' : 'include'} :`, error.message);
+    res.status(error.statusCode || 500).json({
+      error: 'Erreur lors de la modification du colis',
+      userMessage: error.userMessage || null,
+      details: error.message
+    });
+  } finally {
+    // Même règle que `generate` : une connexion qui garderait le verrou
+    // bloquerait toute génération de bordereau, on la détruit.
+    if (verrou) {
+      try {
+        await verrou.query('SELECT pg_advisory_unlock($1)', [VERROU_GENERATION]);
+        verrou.release();
+      } catch (e) {
+        console.error(`[${LOG_TAG}] Déverrouillage impossible, connexion détruite :`, e.message);
+        verrou.release(true);
+      }
+    }
+  }
+};
+
+const excludeLabel = setExclusion(true);
+const includeLabel = setExclusion(false);
+
 /** GET /api/bordereaux/:id/labels — les colis portés par un bordereau. */
 const listLabels = async (req, res) => {
   try {
@@ -439,4 +517,6 @@ const getPdf = async (req, res) => {
   }
 };
 
-module.exports = { listPending, generate, listHistory, listLabels, getPdf, decouperEnLots };
+module.exports = {
+  listPending, generate, listHistory, listLabels, getPdf, excludeLabel, includeLabel, decouperEnLots
+};

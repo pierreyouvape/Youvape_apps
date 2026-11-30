@@ -83,6 +83,19 @@ test('étape sans date absente ; plusieurs impressions : pas d\'auteur unique', 
   assert.strictEqual(print.detail, '3 impressions, la dernière par Anthony');
 });
 
+test('retirée du bordereau : une étape, sauf si le colis a quand même été déposé', () => {
+  const retire = { ...label, deposit_excluded_at: '2026-11-30T11:00:00Z',
+    deposit_excluded_by_name: 'Pierre', deposit_excluded_reason: 'Commande annulée' };
+  const ev = buildTimeline({ label: retire, order: null, wave: null, incidents: [], bordereau: null });
+  const etape = ev.find(e => e.title === 'Retirée du bordereau');
+  assert.ok(etape);
+  assert.strictEqual(etape.by, 'Pierre');
+  assert.strictEqual(etape.detail, 'Commande annulée');
+  const depose = buildTimeline({ label: retire, order: null, wave: null, incidents: [],
+    bordereau: { bordereau_number: 'MR-1', created_at: '2026-11-30T15:00:00Z' } });
+  assert.ok(!depose.some(e => e.title === 'Retirée du bordereau'));
+});
+
 console.log('Filtres');
 
 test('la recherche ignore la période', () => {
@@ -119,6 +132,25 @@ test('préparateur : au packing OU au picking, sauf pour les compteurs', () => {
 
 test('« pas encore déposé » ignore les colis BMS', () => {
   assert.ok(buildWhere({ status: 'not_deposited' }, ['colissimo']).where.includes(`source = 'app'`));
+});
+
+test('« pas encore déposé » ignore les colis retirés du bordereau', () => {
+  assert.ok(buildWhere({ status: 'not_deposited' }, ['mondial_relay']).where.includes('deposit_excluded_at IS NULL'));
+});
+
+test('recherche résolue d\'avance : un uid = ANY, plus aucun ILIKE (14,6 s → < 1 s)', () => {
+  const { where, params } = buildWhere({ q: '1280996', status: 'cancelled' }, [], { matches: ['a10552', 'b77'] });
+  assert.ok(where.includes('uid = ANY($1)'));
+  assert.ok(!where.includes('ILIKE'));
+  assert.deepStrictEqual(params, [['a10552', 'b77']]);
+  // Les autres filtres s'appliquent toujours.
+  assert.ok(where.includes(`status = 'cancelled'`));
+});
+
+test('recherche sans résultat : liste vide, pas toute la base', () => {
+  const { where, params } = buildWhere({ q: 'zzz' }, [], { matches: [] });
+  assert.ok(where.includes('uid = ANY($1)'));
+  assert.deepStrictEqual(params, [[]]);
 });
 
 console.log('Colis BMS');

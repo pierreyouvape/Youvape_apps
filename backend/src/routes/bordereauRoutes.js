@@ -29,6 +29,10 @@ router.get('/pending', checkPackingRead, bordereauController.listPending);
 // Produire le ou les bordereaux d'un transporteur
 router.post('/generate', checkPackingRead, bordereauController.generate);
 
+// Retirer un colis du bordereau (commande annulée, étiquette non annulable), ou l'y remettre
+router.post('/labels/:labelId/exclude', checkPackingRead, bordereauController.excludeLabel);
+router.post('/labels/:labelId/include', checkPackingRead, bordereauController.includeLabel);
+
 // Historique — réimpression du bordereau que le chauffeur redemande
 router.get('/history', checkPackingRead, bordereauController.listHistory);
 router.get('/:id/labels', checkPackingRead, bordereauController.listLabels);

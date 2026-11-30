@@ -35,7 +35,15 @@ const withCancel = (row, now) => {
   } else {
     cancel = { cancellable: false, reason: 'Étiquette déjà annulée' };
   }
-  return { ...row, cancellable: cancel.cancellable, cancel_reason: cancel.reason || null };
+  return {
+    ...row,
+    cancellable: cancel.cancellable,
+    cancel_reason: cancel.reason || null,
+    // Le colis peut-il être retiré du bordereau, ou y être remis ? (étiquette de
+    // l'app, active, pas encore déposée, chez un transporteur à bordereau)
+    deposit_editable: row.source === 'app' && row.status === 'active' && !row.bordereau_id
+      && depositCarriers().includes(row.carrier_code),
+  };
 };
 
 /**
@@ -86,6 +94,13 @@ const buildTimeline = ({ label, order, wave, incidents, bordereau, claim = null 
 
   if (bordereau) {
     push(bordereau.created_at, 'deposit', `Déposée — bordereau ${bordereau.bordereau_number}`, bordereau.created_by_name);
+  }
+
+  // Retiré du bordereau : commande annulée, étiquette restée active (Mondial Relay).
+  // Pas d'étape si le colis a quand même été déposé : c'est le dépôt qui compte.
+  if (!bordereau) {
+    push(label.deposit_excluded_at, 'cancel', 'Retirée du bordereau', label.deposit_excluded_by_name,
+      label.deposit_excluded_reason);
   }
 
   push(label.cancelled_at, 'cancel', 'Étiquette annulée');

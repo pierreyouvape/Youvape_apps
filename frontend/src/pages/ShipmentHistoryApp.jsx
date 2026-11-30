@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext, useCallback } from 'react';
+import { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
@@ -173,6 +173,10 @@ function Etats({ row, vide = null }) {
   ));
   if (row.bordereau_number) {
     chips.push(<Chip key="d" color={C.green} bg={C.greenL} title={`Bordereau ${row.bordereau_number}`}>Déposée</Chip>);
+  } else if (row.deposit_excluded_at && row.status === 'active') {
+    chips.push(<Chip key="x" color={C.red} bg={C.redL}
+      title={`Retirée du bordereau${row.deposit_excluded_by_name ? ` par ${row.deposit_excluded_by_name}` : ''}`
+        + `${row.deposit_excluded_reason ? ` — ${row.deposit_excluded_reason}` : ''}`}>Hors bordereau</Chip>);
   }
   if (row.method_code && String(row.method_code).endsWith('-SAMEDI')) {
     chips.push(<Chip key="s" color="#1f2937" bg="#FFCC00">Samedi</Chip>);
@@ -251,6 +255,30 @@ function Parcours({ id, source, token, onClose, onChanged, reimprimer, reimpress
       onChanged();
     } catch (err) {
       alert(erreurApi(err, "Annulation de l'étiquette impossible"));
+    } finally {
+      setAction(null);
+    }
+  };
+
+  /** Retire le colis du bordereau (commande annulée, étiquette non annulable), ou l'y remet. */
+  const changerBordereau = async (retirer) => {
+    let motif = '';
+    if (retirer) {
+      const saisie = window.prompt(
+        `Ne pas mettre la commande #${l.order_number} dans le bordereau ?\n`
+        + "L'étiquette n'est pas annulée chez le transporteur : le colis ne doit pas partir.\n\n"
+        + 'Motif (facultatif) :', 'Commande annulée');
+      if (saisie === null) return;
+      motif = saisie;
+    }
+    setAction('deposit');
+    try {
+      await axios.post(`${API_URL}/bordereaux/labels/${id}/${retirer ? 'exclude' : 'include'}`,
+        retirer ? { reason: motif } : {}, authHeaders(token));
+      await charger();
+      onChanged();
+    } catch (err) {
+      alert(erreurApi(err, 'Modification impossible'));
     } finally {
       setAction(null);
     }
@@ -363,6 +391,16 @@ function Parcours({ id, source, token, onClose, onChanged, reimprimer, reimpress
                 <Btn variant="accent" onClick={renvoyerSite} disabled={action === 'site'}
                   title="Renvoyer le suivi de ce colis à la commande du site (prochain passage, 5 min)">
                   {action === 'site' ? '…' : 'Renvoyer au site'}
+                </Btn>
+              )}
+              {l.deposit_editable && (
+                <Btn variant="ghost" onClick={() => changerBordereau(!l.deposit_excluded_at)}
+                  disabled={action === 'deposit'}
+                  title={l.deposit_excluded_at
+                    ? 'Le colis repartira sur le prochain bordereau'
+                    : "Commande annulée : le colis ne part pas, il ne figurera sur aucun bordereau (l'étiquette n'est pas annulée)"}>
+                  {action === 'deposit' ? '…'
+                    : (l.deposit_excluded_at ? 'Remettre dans le bordereau' : 'Ne pas mettre dans le bordereau')}
                 </Btn>
               )}
               {l.source !== 'bms' && l.status === 'active' && (
@@ -502,7 +540,13 @@ const ShipmentHistoryApp = () => {
     return () => clearTimeout(t);
   }, [qInput]);
 
+  // Seule la dernière requête partie s'affiche : pendant une frappe, une
+  // réponse plus ancienne (« 12809 ») arrivant après la bonne (« 1280996 »)
+  // remplaçait le résultat.
+  const dernierAppel = useRef(0);
+
   const charger = useCallback(async () => {
+    const appel = ++dernierAppel.current;
     setLoading(true);
     setErreur(null);
     try {
@@ -510,11 +554,11 @@ const ShipmentHistoryApp = () => {
         ...authHeaders(token),
         params: { from, to, carrier: carrier || undefined, user: user || undefined, status: status || undefined, tracking: tracking || undefined, q: q || undefined, page },
       });
-      setData(res.data);
+      if (appel === dernierAppel.current) setData(res.data);
     } catch (err) {
-      setErreur(erreurApi(err, 'Erreur de chargement'));
+      if (appel === dernierAppel.current) setErreur(erreurApi(err, 'Erreur de chargement'));
     } finally {
-      setLoading(false);
+      if (appel === dernierAppel.current) setLoading(false);
     }
   }, [token, from, to, carrier, user, status, tracking, q, page]);
 

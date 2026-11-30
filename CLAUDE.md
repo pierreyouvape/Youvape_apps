@@ -450,6 +450,18 @@ Les produits de type `woosb` (packs) génèrent **deux lignes** dans `order_item
 
 **Règle :** pour toute question sur les volumes d'un produit, toujours vérifier d'abord si ce produit est composant d'un bundle avec une requête sur un cas concret avant de conclure.
 
+### Colis retiré du bordereau (30/11/2026)
+
+Commande annulée alors que l'étiquette est faite et ne s'annule pas (Mondial Relay n'a pas d'API
+d'annulation) : bouton « Ne pas mettre dans le bordereau » dans `/bordereau` (ligne du colis) et
+dans le panneau du colis de `/expeditions`. `shipment_labels.deposit_excluded_at/_by/_reason` :
+l'étiquette reste **active**, elle ne part plus sur aucun bordereau (`listPending`, et
+`insertBordereau` le revérifie), sort du filtre « Pas encore déposé » et porte la puce « Hors
+bordereau ». « Remettre dans le bordereau » vide les colonnes. Retrait/remise sous le verrou de
+génération. Refusé sur un colis déjà déposé. Migration `add_shipment_labels_deposit_excluded.sql`
+AVANT le code. Recherche de l'historique : `findSearchMatches` trouve d'abord les uid dans les
+tables brutes (14,6 s → 0,3 s pour un n° de commande), ne jamais remettre les ILIKE sur la CTE.
+
 ### Réclamations Chronopost (03/11/2026)
 
 Cron `0 16 * * 1-6` → `chronopostClaimService.run`. Colis du compte Chronopost **principal** sur un

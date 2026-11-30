@@ -37,13 +37,18 @@ const assertSchemaReady = async () => {
     `SELECT to_regclass('public.shipment_bordereaux') IS NOT NULL AS table_ok,
             EXISTS (SELECT 1 FROM information_schema.columns
                     WHERE table_name = 'shipment_labels'
-                      AND column_name = 'bordereau_id') AS colonne_ok`
+                      AND column_name = 'bordereau_id') AS colonne_ok,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'shipment_labels'
+                      AND column_name = 'deposit_excluded_at') AS exclusion_ok`
   );
 
-  if (!etat.table_ok || !etat.colonne_ok) {
+  if (!etat.table_ok || !etat.colonne_ok || !etat.exclusion_ok) {
+    const migration = !etat.table_ok || !etat.colonne_ok
+      ? 'add_shipment_bordereaux.sql' : 'add_shipment_labels_deposit_excluded.sql';
     const err = new Error(
-      'Schéma des bordereaux absent : appliquer la migration '
-      + 'backend/src/migrations/add_shipment_bordereaux.sql avant de reconstruire le backend'
+      `Schéma des bordereaux absent : appliquer la migration backend/src/migrations/${migration} `
+      + 'avant de reconstruire le backend'
     );
     err.statusCode = 500;
     err.userMessage = "La migration des bordereaux n'a pas encore été appliquée sur cette base. "
@@ -87,6 +92,7 @@ const listPending = async ({ carrierCodes, since }) => {
       WHERE l.carrier_code = ANY($1)
         AND l.status = 'active'
         AND l.bordereau_id IS NULL
+        AND l.deposit_excluded_at IS NULL
         AND l.tracking_number IS NOT NULL
         AND l.tracking_number <> ''
         AND (l.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Paris' >= $2::date
@@ -94,6 +100,70 @@ const listPending = async ({ carrierCodes, since }) => {
     [carrierCodes, since]
   );
   return rows;
+};
+
+/**
+ * Les colis retirés du bordereau, sur la même période que `listPending` : ils
+ * restent visibles sous la liste, pour qu'on puisse les y remettre.
+ *
+ * @param {{carrierCodes: string[], since: string}} params
+ * @returns {Promise<object[]>}
+ */
+const listExcluded = async ({ carrierCodes, since }) => {
+  await assertSchemaReady();
+  if (!carrierCodes || carrierCodes.length === 0) return [];
+
+  const { rows } = await pool.query(
+    `SELECT l.id, l.carrier_code, l.account_code, l.method_code,
+            l.order_number, l.tracking_number, l.created_at,
+            l.deposit_excluded_at, l.deposit_excluded_reason,
+            xu.name AS deposit_excluded_by_name
+       FROM shipment_labels l
+       LEFT JOIN users xu ON xu.id = l.deposit_excluded_by
+      WHERE l.carrier_code = ANY($1)
+        AND l.status = 'active'
+        AND l.bordereau_id IS NULL
+        AND l.deposit_excluded_at IS NOT NULL
+        AND (l.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Paris' >= $2::date
+      ORDER BY l.carrier_code, l.account_code, l.created_at`,
+    [carrierCodes, since]
+  );
+  return rows;
+};
+
+/**
+ * Retire un colis du bordereau : commande annulée alors que l'étiquette est
+ * faite et ne s'annule pas (Mondial Relay). L'étiquette reste active, elle ne
+ * part simplement plus sur aucun bordereau.
+ *
+ * Refusé si le colis est déjà sur un bordereau (le papier est signé) ou si
+ * l'étiquette est annulée (elle n'y serait de toute façon pas).
+ *
+ * @returns {Promise<?object>} la ligne modifiée, ou null si refusé
+ */
+const excludeLabel = async (id, { userId, reason }) => {
+  await assertSchemaReady();
+  const { rows: [row] } = await pool.query(
+    `UPDATE shipment_labels
+        SET deposit_excluded_at = NOW(), deposit_excluded_by = $2, deposit_excluded_reason = $3
+      WHERE id = $1 AND status = 'active' AND bordereau_id IS NULL AND deposit_excluded_at IS NULL
+      RETURNING id, order_number, tracking_number`,
+    [id, userId || null, reason || null]
+  );
+  return row || null;
+};
+
+/** Remet un colis retiré dans le prochain bordereau. */
+const includeLabel = async (id) => {
+  await assertSchemaReady();
+  const { rows: [row] } = await pool.query(
+    `UPDATE shipment_labels
+        SET deposit_excluded_at = NULL, deposit_excluded_by = NULL, deposit_excluded_reason = NULL
+      WHERE id = $1 AND bordereau_id IS NULL AND deposit_excluded_at IS NOT NULL
+      RETURNING id, order_number, tracking_number`,
+    [id]
+  );
+  return row || null;
 };
 
 /**
@@ -153,7 +223,7 @@ const insertBordereau = async (client, {
   const { rowCount } = await client.query(
     `UPDATE shipment_labels
         SET bordereau_id = $1
-      WHERE id = ANY($2) AND bordereau_id IS NULL`,
+      WHERE id = ANY($2) AND bordereau_id IS NULL AND deposit_excluded_at IS NULL`,
     [bordereau.id, labelIds]
   );
 
@@ -236,6 +306,9 @@ const findPdfById = async (id) => {
 module.exports = {
   assertSchemaReady,
   listPending,
+  listExcluded,
+  excludeLabel,
+  includeLabel,
   nextLocalNumber,
   insertBordereau,
   listHistory,
