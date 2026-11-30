@@ -973,10 +973,15 @@ test('une vraie ligne à plus de mille euros reste lue', () => {
 test('les deux lectures possibles sont produites, et une seule quand il n\'y a pas d\'ambiguïté', () => {
   const { numberReadings } = require('../src/utils/invoiceNumbers');
   assert.strictEqual(numberReadings(['2', '12.98', '25.96']).length, 1);
-  const deux = numberReadings(['1', '008.50']);
+  // « 20 100.00 » : 20 × 100,00 ou 20 100,00 — vraiment ambigu, deux lectures.
+  const deux = numberReadings(['20', '100.00']);
   assert.strictEqual(deux.length, 2);
-  assert.deepStrictEqual(deux[0], [1, 8.5]);
-  assert.deepStrictEqual(deux[1], [1008.5]);
+  assert.deepStrictEqual(deux[0], [20, 100]);
+  assert.deepStrictEqual(deux[1], [20100]);
+  // « 1 008.50 » : « 008.50 » n'existe pas seul, seule la lecture groupée reste.
+  assert.deepStrictEqual(numberReadings(['1', '008.50']), [[1008.5]]);
+  // Cosmer #FA020916 : le taux « 20 » validait « 1 × 20 = 020,00 ».
+  assert.deepStrictEqual(numberReadings(['20', '6,80', '150', '1', '020,00']), [[20, 6.8, 150, 1020]]);
 });
 
 test('commande et facture au pack : on ne convertit pas en pièces (cas LCA #REF11324-36716)', () => {

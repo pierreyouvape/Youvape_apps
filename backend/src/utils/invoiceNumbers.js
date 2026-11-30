@@ -44,7 +44,14 @@ const toNumber = (s) => parseFloat(String(s).replace(/[  ]/g, '').replace(',', '
 function numberReadings(tokens) {
   const brut = tokens.map(toNumber).filter(Number.isFinite);
   const groupe = joinThousands(tokens).map(toNumber).filter(Number.isFinite);
-  return groupe.length === brut.length ? [brut] : [brut, groupe];
+  if (groupe.length === brut.length) return [brut];
+  // Un nombre qui commence par un zéro suivi d'un chiffre (« 020,00 », « 008.50 »)
+  // n'existe pas seul sur une facture : c'est un groupe de milliers. La lecture
+  // littérale est alors impossible, même si l'arithmétique semble la valider.
+  // Cosmer #FA020916 : « 20 % 6,80 € 150 1 020,00 € » lu « 1 × 20 € = 20,00 »,
+  // le taux de TVA servant de prix ; 1 000 € disparaissaient de la facture.
+  if (tokens.some((t) => /^-?0\d/.test(String(t)))) return [groupe];
+  return [brut, groupe];
 }
 
 module.exports = { numberReadings, joinThousands, toNumber };
