@@ -117,8 +117,11 @@ function parseFacture(text) {
 
     const lines = productZone.split('\n').map(l => l.trim()).filter(l => l.length > 0);
 
-    // Pattern de ligne de prix : "20 % 1,83 € 10 18,30 €"
-    const priceLineRegex = /\d+\s*%\s+[\d,]+\s*€\s+\d+\s+[\d,]+\s*€\s*$/;
+    // Pattern de ligne de prix : "20 % 1,83 € 10 18,30 €".
+    // Les montants >= 1 000 portent une espace de milliers ("150 1 020,00 €") :
+    // sans la tolerer, la ligne n'est pas reconnue et se colle a l'article suivant.
+    const AMOUNT = '\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})*,\\d{2}';
+    const priceLineRegex = new RegExp(`\\d+\\s*%\\s+${AMOUNT}\\s*€\\s+\\d+\\s+${AMOUNT}\\s*€\\s*$`);
 
     const priceLineIndices = [];
     for (let i = 0; i < lines.length; i++) {
@@ -136,11 +139,11 @@ function parseFacture(text) {
 
       // Extraire les prix : TAUX% PRIX_UNIT€ QTE TOTAL€
       const numbersMatch = blockText.match(
-        /(\d+)\s*%\s+([\d,]+)\s*€\s+(\d+)\s+([\d,]+)\s*€\s*$/
+        new RegExp(`(\\d+)\\s*%\\s+(${AMOUNT})\\s*€\\s+(\\d+)\\s+(${AMOUNT})\\s*€\\s*$`)
       );
       if (!numbersMatch) continue;
 
-      const parseDecimal = (str) => parseFloat(str.replace(',', '.'));
+      const parseDecimal = (str) => parseFloat(str.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'));
 
       const prixUnit = parseDecimal(numbersMatch[2]);
       const qty = parseInt(numbersMatch[3]);

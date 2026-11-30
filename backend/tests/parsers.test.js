@@ -57,6 +57,15 @@ const CASES = [
     mustContain: 'REF2665',
   },
   {
+    label: 'Revolute FA020916 (total de ligne à espace de milliers « 1 020,00 € »)',
+    parser: require('../src/parsers/revoluteParser'),
+    text: fixture('revolute-FA020916.txt'),
+    orderNumber: 'GPKXEAVZX',
+    expectedItems: 25,
+    expectedTotal: 4186.75,
+    mustContain: 'REF0654',
+  },
+  {
     label: 'CigAccess FA128317 (colonne « Prix de base » à "--")',
     parser: require('../src/parsers/cigaccessParser'),
     text: fixture('cigaccess-FA128317.txt'),
@@ -419,6 +428,7 @@ console.log('Contrôle croisé import ↔ facture');
     ['mgvape-MD035105.txt', 'mgvapeParser', 'prestashopInvoice'],
     ['pulp-FA165024.txt', 'pulpParser', 'prestashopInvoice'],
     ['revolute-FA020464.txt', 'revoluteParser', 'prestashopInvoice'],
+    ['revolute-FA020916.txt', 'revoluteParser', 'prestashopInvoice'],
   ];
   for (const [file, importParser, invoiceParser] of CROSS) {
     const text = fixture(file);
