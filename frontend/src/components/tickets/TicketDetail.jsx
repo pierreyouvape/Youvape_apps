@@ -2880,6 +2880,8 @@ function CustomerPanel({ ticket, onAssignOrder, onUnassignOrder, onMerge, mobile
   const since = ticket.customer_since ? formatDate(ticket.customer_since) : '—';
   const ordersCount = ticket.customer_orders_count ?? 0;
   const totalSpent = ticket.customer_total_spent ? parseFloat(ticket.customer_total_spent).toFixed(2) : '0.00';
+  const totalProfit = parseFloat(ticket.customer_total_profit) || 0;
+  const marginPercent = parseFloat(ticket.customer_margin_percent) || 0;
   const country = ticket.customer_country ? getCountryLabel(ticket.customer_country) : '—';
 
   const SectionLabel = ({ children, right }) => (
@@ -2964,6 +2966,12 @@ function CustomerPanel({ ticket, onAssignOrder, onUnassignOrder, onMerge, mobile
           <Meta label="CA généré" value={
             <span>
               <strong style={{ fontSize: 14, color: C.grisTF, fontWeight: 800 }}>{totalSpent}</strong> €
+            </span>
+          } />
+          <Meta label="Marge générée" value={
+            <span>
+              <strong style={{ fontSize: 14, color: totalProfit < 0 ? '#C0392B' : C.grisTF, fontWeight: 800 }}>{totalProfit.toFixed(2)}</strong> €
+              {' '}<span style={{ fontSize: 11, color: C.grisM }}>({marginPercent.toFixed(1)} %)</span>
             </span>
           } />
         </div>

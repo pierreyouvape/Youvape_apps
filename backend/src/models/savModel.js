@@ -253,6 +253,25 @@ class SavModel {
       ticket.customer_orders_count = parseInt(statsRes.rows[0].orders_count) || 0;
       ticket.customer_total_spent  = parseFloat(statsRes.rows[0].total_spent) || 0;
 
+      // Marge générée — même calcul que la fiche client (customerModel.getStats) :
+      // CA − coût produits (hors packs woosb) − frais de port
+      const marginRes = await pool.query(
+        `SELECT
+           (SELECT COALESCE(SUM(oi.qty * CASE WHEN p.product_type = 'woosb' THEN 0 ELSE COALESCE(p.computed_cost, p.wc_cog_cost, 0) END), 0)
+              FROM order_items oi
+              INNER JOIN orders o ON o.wp_order_id = oi.wp_order_id
+              LEFT JOIN products p ON p.wp_product_id = COALESCE(NULLIF(oi.variation_id, 0), oi.product_id)
+             WHERE o.wp_customer_id = $1 AND o.post_status = ANY($2)) AS total_cost,
+           (SELECT COALESCE(SUM(order_shipping), 0)
+              FROM orders WHERE wp_customer_id = $1 AND post_status = ANY($2)) AS total_shipping`,
+        [ticket.customer_wp_id, ['wc-completed','wc-delivered','wc-processing','wc-awaiting-delivery','wc-shipped','wc-being-delivered']]
+      );
+      const totalCost = parseFloat(marginRes.rows[0].total_cost) || 0;
+      const totalShipping = parseFloat(marginRes.rows[0].total_shipping) || 0;
+      ticket.customer_total_profit = ticket.customer_total_spent - totalCost - totalShipping;
+      ticket.customer_margin_percent = ticket.customer_total_spent > 0
+        ? (ticket.customer_total_profit / ticket.customer_total_spent) * 100 : 0;
+
       // Pays client : commande concernée, sinon dernière commande du client
       ticket.customer_country = ticket.order_billing_country || null;
       if (!ticket.customer_country) {
@@ -298,6 +317,8 @@ class SavModel {
     } else {
       ticket.customer_orders_count   = 0;
       ticket.customer_total_spent    = 0;
+      ticket.customer_total_profit   = 0;
+      ticket.customer_margin_percent = 0;
       ticket.customer_country        = ticket.order_billing_country || null;
       ticket.customer_orders_history = [];
     }
