@@ -453,7 +453,22 @@ async function getTask(id) {
     [id],
   );
   const links = await getLinks(id);
-  return { ...task, comments, events, links };
+  return { ...task, comments, events, links, product: await linkedProduct(id) };
+}
+
+/** Produit du site relié par le lien de la tâche : nom et pièces en stock (null = pas de fiche du site). */
+async function linkedProduct(id) {
+  const { rows: [t] } = await pool.query('SELECT link_url, wp_product_id FROM taches_tasks WHERE id = $1', [id]);
+  if (!productSlug(t?.link_url)) return null;
+  if (t.wp_product_id === null) return { pending: true };
+  if (!Number(t.wp_product_id)) return { missing: true };
+  const { rows: [p] } = await pool.query(
+    `SELECT max(post_title) FILTER (WHERE wp_product_id = $1) AS name,
+            COALESCE(SUM(GREATEST(stock, 0)) FILTER (WHERE wc_deleted_at IS NULL), 0)::int AS pieces
+       FROM products WHERE wp_product_id = $1 OR wp_parent_id = $1`,
+    [t.wp_product_id],
+  );
+  return { id: Number(t.wp_product_id), name: p?.name || null, pieces: p?.pieces || 0 };
 }
 
 /* ─── Tâches liées ──────────────────────────────────────── */
@@ -716,6 +731,7 @@ async function createTask(userId, body) {
 
 async function updateTask(userId, id, body) {
   let notice = null;
+  let linkSet = false;
   await withTx(async (db) => {
     const { rows: [cur] } = await db.query('SELECT * FROM taches_tasks WHERE id = $1 FOR UPDATE', [id]);
     if (!cur) throw httpError(404, 'Tâche introuvable');
@@ -728,7 +744,7 @@ async function updateTask(userId, id, body) {
       if (!title) throw httpError(400, 'Le titre est obligatoire');
       set('title', title);
     }
-    if ('link_url' in body) { set('link_url', validUrl(body.link_url)); sets.push('wp_product_id = NULL'); }
+    if ('link_url' in body) { set('link_url', validUrl(body.link_url)); sets.push('wp_product_id = NULL'); linkSet = true; }
     if ('labels' in body) set('labels', toLabels(body.labels || []));
     if ('priority' in body) set('priority', validPriority(body.priority));
     if ('description' in body) set('description', cleanText(body.description, 5000));
@@ -787,6 +803,8 @@ async function updateTask(userId, id, body) {
     );
   });
   if (notice) sendTaskDoneNotice(notice).catch((e) => console.error('[Tâches] Slack :', e.message));
+  // Produit relié tout de suite (le contrôle toutes les 10 min ne fait que rattraper les oublis).
+  if (linkSet) await resolveProduct(id).catch((e) => console.error('[Tâches] produit :', e.message));
   return getTask(id);
 }
 

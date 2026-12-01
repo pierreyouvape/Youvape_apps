@@ -44,6 +44,22 @@ function LinkField({ value, onSave }) {
   );
 }
 
+/** Produit du site retrouvé depuis le lien : sert à cocher « Stockage » tout seul quand le stock arrive. */
+function ProductLine({ product, hasStockStep }) {
+  if (!product) return null;
+  const line = { fontSize: 12, marginTop: 5, lineHeight: 1.4 };
+  if (product.pending) return <div style={{ ...line, color: 'var(--tk-muted)' }}>Recherche du produit sur le site…</div>;
+  if (product.missing) {
+    return <div style={{ ...line, color: 'var(--tk-danger)' }}>⚠ Aucun produit du site ne correspond à ce lien : « Stockage » ne se cochera pas seul.</div>;
+  }
+  return (
+    <div style={{ ...line, color: 'var(--tk-sub)' }}>
+      <strong style={{ color: 'var(--tk-okInk)' }}>✓ Produit relié</strong> : {product.name || `#${product.id}`} · {product.pieces} pièce{product.pieces > 1 ? 's' : ''} en stock
+      {hasStockStep && product.pieces === 0 && ' · « Stockage » se cochera tout seul à la réception'}
+    </div>
+  );
+}
+
 /** Fenêtre large d'une tâche : champs, étapes, commentaires, journal. */
 export default function TaskModal({ taskId, members, labels, boards, canWrite, onClose, onChanged, focusUserId, onOpenTask }) {
   const [task, setTask] = useState(null);
@@ -108,6 +124,7 @@ export default function TaskModal({ taskId, members, labels, boards, canWrite, o
               <div style={{ minWidth: 0 }}>
                 <div style={label}>Lien</div>
                 <LinkField value={task.link_url} onSave={(link_url) => save({ link_url })} />
+                <ProductLine product={task.product} hasStockStep={task.steps.some((s) => s.name.toLowerCase() === 'stockage')} />
               </div>
               <div>
                 <div style={label}>Étiquettes</div>
