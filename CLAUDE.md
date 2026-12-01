@@ -948,6 +948,9 @@ Cron `20 5 * * *` : les 30 derniers jours (jusqu'à la veille), commande par com
   HT = `total_sales − taxes`). Après rattrapage : écart < 200 €/mois de janv. 2025 à nov. 2026, dû aux
   commandes à cheval sur deux mois (date de paiement).
 - Tests : `tests/financeReconcile.test.js` (cas réels).
+- **Bandeau de la Déclaration comptable** (`verifyPeriod`, appelé par `POST /financier/comptable`) : totaux comparés
+  EN DIRECT à `reports/revenue/stats` ; vert ≤ 200 € HT d'écart, orange si le contrôle de nuit n'a pas couvert la fin
+  de la période, rouge au-delà ou si WC ne répond pas. Repris dans le PDF. Ne jamais afficher le chiffre sans lui.
 
 ### Frontend : un fichier par écran, bandeau de version par bloc (23/10/2026)
 
