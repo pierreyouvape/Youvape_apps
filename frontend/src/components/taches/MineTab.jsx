@@ -27,7 +27,7 @@ export default function MineTab({ members, reloadKey, onOpen, onError }) {
   const me = user?.id;
   const [tasks, setTasks] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [closed, setClosed] = useState(() => new Set());
+  const [closed, setClosed] = useState(() => new Set(['later']));
   const { sort, toggle } = useSort('mine');
   const [q, setQ] = useState('');
   const [fLabel, setFLabel] = useState('');
