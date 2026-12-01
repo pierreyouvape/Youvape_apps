@@ -1,10 +1,17 @@
 const pool = require('../config/database');
 const { ORDER_SHIP_COST_SQL } = require('../services/orderShippingCost');
 
-// Statuts considérés comme commandes actives (payées)
+// Statuts considérés comme commandes actives (payées).
+// 'wc-refunded' en fait partie : une commande intégralement remboursée reste une
+// vente de son mois de paiement, et son remboursement est déduit dans le mois de
+// l'avoir (requêtes refunds, qui n'excluent pas ce statut). L'exclure retirait la
+// commande DEUX fois — ventes du mois d'origine + avoir — et faisait baisser après
+// coup le CA d'un mois clos dès qu'une commande passait en « Remboursée ».
+// Même logique que Metorik (ventes brutes − remboursements).
 const ACTIVE_STATUSES = [
   'wc-completed', 'wc-processing', 'wc-shipped',
-  'wc-delivered', 'wc-being-delivered', 'wc-awaiting-delivery'
+  'wc-delivered', 'wc-being-delivered', 'wc-awaiting-delivery',
+  'wc-refunded'
 ];
 
 /**
