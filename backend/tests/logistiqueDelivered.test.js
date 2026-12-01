@@ -120,6 +120,78 @@ test('liste illisible = vide', () => {
   assert.deepStrictEqual(service.parseList({ config_value: '[1279632, "1279632"]' }), ['1279632']);
 });
 
+console.log('\nBMS coupé : toutes les commandes livrées, interrupteur jamais touché');
+
+const bmsCut = require('../src/services/bmsCut');
+const CUT = '2026-11-01T14:00:00.000Z'; // dans le passé : coupure atteinte
+const montCoupe = ({ labels = [LABEL], post = null } = {}) => {
+  monter({ list: ['1279999'], post });
+  appConfigModel.get = async (key) => (key === bmsCut.KEY ? { config_value: CUT }
+    : key === service.LIST_KEY ? { config_value: '["1279999"]' } : undefined);
+  bmsCut.resetCache();
+  journal.marks = [];
+  pool.query = async (sql, params) => {
+    if (/^\s*UPDATE shipment_labels/.test(sql)) { journal.marks.push(params); return { rows: [] }; }
+    journal.queries.push({ sql, params });
+    return { rows: labels };
+  };
+};
+
+test('coupé : Livrée avec mail, sans liste, SANS toucher à l\'interrupteur', async () => {
+  montCoupe();
+  const r = await service.runDue();
+  assert.deepStrictEqual(r, { delivered: 1, retry: 0, error: 0 });
+  assert.strictEqual(journal.settings.length, 0);
+  assert.strictEqual(journal.posts[0].path, '/order/status');
+  assert.strictEqual(journal.posts[0].lines[0].notify_customer, true);
+  assert.strictEqual(journal.posts[0].lines[0].step, 'delivered');
+  // Après la coupure seulement, Terminée seulement, retrait entrepôt exclu, jamais deux fois.
+  const { sql, params } = journal.queries[0];
+  assert.strictEqual(params[0], CUT);
+  assert.match(sql, /post_status = 'wc-completed'/);
+  assert.match(sql, /carrier_code <> 'interne'/);
+  assert.match(sql, /site_delivered_status IS NULL/);
+  assert.deepStrictEqual(journal.marks, [[9832, 'sent', null]]);
+  assert.strictEqual(journal.upserts.length, 0);
+});
+
+test('coupé : déjà Livrée par Vikings = tranchée, sans alerte', async () => {
+  montCoupe({ post: [{ index: 0, result: 'already' }] });
+  await service.runDue();
+  assert.deepStrictEqual(journal.marks, [[9832, 'sent', null]]);
+  assert.strictEqual(journal.alerts.length, 0);
+});
+
+test('coupé : refus définitif = erreur notée + une alerte', async () => {
+  montCoupe({ post: [{ index: 0, result: 'error', code: 'ORDER_NOT_ELIGIBLE', message: 'annulée' }] });
+  const r = await service.runDue();
+  assert.strictEqual(r.error, 1);
+  assert.strictEqual(journal.marks[0][1], 'error');
+  assert.match(journal.marks[0][2], /ORDER_NOT_ELIGIBLE/);
+  assert.strictEqual(journal.alerts.length, 1);
+});
+
+test('coupé : verrou ou interrupteur coupé = rien de noté, renvoi au passage suivant', async () => {
+  montCoupe({ post: [{ index: 0, result: 'error', code: 'STATUS_CHANGES_DISABLED', message: 'x' }] });
+  const r = await service.runDue();
+  assert.strictEqual(r.retry, 1);
+  assert.strictEqual(journal.marks.length, 0);
+  assert.strictEqual(journal.settings.length, 0);
+});
+
+test('coupé : envoi en échec = rien de noté, interrupteur intact', async () => {
+  montCoupe({ post: new Error('timeout') });
+  assert.deepStrictEqual(await service.runDue(), { retry: 1 });
+  assert.strictEqual(journal.marks.length, 0);
+  assert.strictEqual(journal.settings.length, 0);
+});
+
+test('coupé : rien de livré = aucun appel', async () => {
+  montCoupe({ labels: [] });
+  assert.deepStrictEqual(await service.runDue(), { waiting: 0 });
+  assert.strictEqual(journal.posts.length, 0);
+});
+
 serie.then(() => {
   console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} test(s) en échec.`);
   process.exit(failures === 0 ? 0 : 1);

@@ -14,14 +14,27 @@
  * pendant que les statuts sont allumés.
  *
  * Premier essai : 1279632 (25/11/2026), expédiée sans BMS.
+ *
+ * ── BMS coupé (bmsCut, 02/12/2026) ──────────────────────────────────────────
+ * Plus de liste : TOUTE commande encore « Terminée » dont l'étiquette active,
+ * émise après la coupure, est classée « livrée » par notre suivi passe en
+ * Livrée avec le mail (les points WPLoyalty tombent à ce moment). Retrait
+ * entrepôt exclu (Livrée posée à la remise). Vikings peut passer avant : le
+ * plugin répond « already », rien n'est réécrit, ni mail ni points en double.
+ * L'interrupteur des statuts est alors allumé en permanence (order/ship en a
+ * besoin) : on n'y touche plus, surtout pas pour le recouper.
+ * Chaque étiquette n'est tranchée qu'une fois (`shipment_labels.site_delivered_*`,
+ * migration add_shipment_labels_site_delivered.sql).
  */
 
 const pool = require('../config/database');
 const appConfigModel = require('../models/appConfigModel');
 const logistiqueService = require('./logistiqueService');
 const alertService = require('./alertService');
+const bmsCut = require('./bmsCut');
 
 const LIST_KEY = 'logistique_delivered_push_orders';
+const PER_RUN = 50;
 
 /** Codes du plugin qui permettent de renvoyer la ligne au passage suivant. */
 const RETRYABLE = ['ORDER_LOCKED', 'EXCEPTION', 'STATUS_CHANGES_DISABLED'];
@@ -83,6 +96,74 @@ const removeFromList = async (done) => {
   await appConfigModel.upsert(LIST_KEY, JSON.stringify(list));
 };
 
+/** BMS coupé : étiquettes livrées, émises après la coupure, commande encore Terminée. */
+const loadDeliveredSinceCut = async (cutAt) => {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (l.order_number) l.id, l.order_number, l.tracking_number, l.tracking_delivered_at
+       FROM shipment_labels l
+       JOIN orders o ON o.wp_order_id::text = l.order_number
+      WHERE l.status = 'active'
+        AND l.tracking_state = 'delivered'
+        AND l.carrier_code <> 'interne'
+        AND l.site_delivered_status IS NULL
+        AND o.post_status = 'wc-completed'
+        AND l.created_at >= ($1::timestamptz AT TIME ZONE current_setting('TimeZone'))
+      ORDER BY l.order_number, l.created_at DESC
+      LIMIT $2`,
+    [cutAt.toISOString(), PER_RUN]
+  );
+  return rows;
+};
+
+const markLabel = (id, status, error) => pool.query(
+  `UPDATE shipment_labels
+      SET site_delivered_status = $2, site_delivered_at = NOW(), site_delivered_error = $3
+    WHERE id = $1`,
+  [id, status, error]
+);
+
+/** Un passage après la coupure : toutes les commandes livrées, interrupteur jamais touché. */
+const runAfterCut = async (cutAt) => {
+  const labels = await loadDeliveredSinceCut(cutAt);
+  if (!labels.length) return { waiting: 0 };
+  const lines = labels.map(buildDeliveredLine);
+  let results;
+  try {
+    results = await logistiqueService.postBatch('/order/status', 'orders', lines);
+  } catch (error) {
+    console.error('[Livrée → site] Envoi non confirmé, repart au passage suivant :', error.message);
+    return { retry: lines.length };
+  }
+  if (!Array.isArray(results)) {
+    console.error('[Livrée → site] Réponse illisible, repart au passage suivant.');
+    return { retry: lines.length };
+  }
+
+  const report = { delivered: 0, retry: 0, error: 0 };
+  for (let k = 0; k < lines.length; k++) {
+    const r = results[k];
+    const label = labels[k];
+    const { outcome, alert, message } = classify(r);
+    console.log(`[Livrée → site] Commande ${label.order_number} : ${r?.result || '?'} ${r?.status_before || ''}→${r?.status_after || ''}${message ? ` (${message})` : ''}`);
+    if (outcome === 'retry') {
+      report.retry++;
+      if (r?.code === 'STATUS_CHANGES_DISABLED') {
+        console.warn('[Livrée → site] Interrupteur des statuts du plugin COUPÉ : à allumer dans Paramètres → Paramètres WooCommerce.');
+      }
+      continue;
+    }
+    const failed = alert && r?.result !== 'applied';
+    await markLabel(label.id, failed ? 'error' : 'sent', failed ? String(message || alert).slice(0, 500) : null);
+    if (failed) report.error++;
+    else report.delivered++;
+    if (alert) {
+      alertService.sendAlert(`Passage en Livrée par l'app : commande ${label.order_number} à vérifier`,
+        `Le plugin youvape-logistique a répondu pour la commande ${label.order_number} :\n\n${alert}\n\nVérifier son statut sur le site.`);
+    }
+  }
+  return report;
+};
+
 let running = false;
 
 /** Un passage. Ne lève jamais. */
@@ -90,6 +171,9 @@ const runDue = async () => {
   if (running) return { skipped: 'déjà en cours' };
   running = true;
   try {
+    const cutAt = await bmsCut.cutAt();
+    if (cutAt && cutAt.getTime() <= Date.now()) return await runAfterCut(cutAt);
+
     const orders = parseList(await appConfigModel.get(LIST_KEY));
     if (!orders.length) return { skipped: 'liste vide' };
     const labels = await loadDelivered(orders);

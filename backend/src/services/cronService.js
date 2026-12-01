@@ -555,8 +555,9 @@ const runLogistiqueShip = async () => {
   } catch (error) {
     console.error('Erreur cron envoi du suivi au site :', error.message);
   }
-  // Passage en Livrée des commandes de la liste d'essai (`logistique_delivered_push_orders`),
-  // APRÈS l'envoi du suivi : l'interrupteur des statuts n'est jamais allumé pendant un autre envoi.
+  // Passage en Livrée, APRÈS l'envoi du suivi. Avant la coupure de BMS : liste d'essai seule
+  // (`logistique_delivered_push_orders`), interrupteur allumé le temps de l'envoi. BMS coupé :
+  // toutes les commandes livrées depuis la coupure, interrupteur laissé tel quel.
   try {
     await logistiqueDeliveredService.runDue();
   } catch (error) {
