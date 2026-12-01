@@ -9,6 +9,9 @@
  * fixed = € par transaction, pct = % du montant. Hors TVA (autoliquidation).
  */
 
+// Hausse des frais fixes annoncée le 30/11/2026 (+2,79 % au 01/01/2027).
+const inflate = (v) => Math.round(v * 1.0279 * 1e6) / 1e6;
+
 const CONTRACT = {
   signedAt: '2026-01-29',
   effectiveFrom: '2026-01-29',
@@ -45,7 +48,7 @@ const GRIDS = [
   {
     label: 'Contrat du 29/01/2026',
     from: '2026-01-29',
-    to: '2100-01-01',
+    to: '2027-01-01',
     rates: {
       card_consumer:   { fixed: 0.132, pct: 0.56 },
       card_commercial: { fixed: 0.25,  pct: 2.90 },
@@ -54,6 +57,27 @@ const GRIDS = [
       cb:              { fixed: 0.132, pct: 0.57 },
       bancontact:      { fixed: 0.228, pct: 1.33 },
       threeds:         { fixed: 0.04 },
+    },
+  },
+  {
+    // Clause inflation (mail Mollie du 30/11/2026) : +2,79 % sur les FRAIS FIXES
+    // seulement, les pourcentages ne bougent pas. Conforme au contrat (1×/an, début de
+    // trimestre, entre +2 et +5 %, notifiée 32 jours avant) : pas de résiliation possible.
+    // Arrondi non précisé par Mollie : montant exact ou arrondi au millième accepté
+    // (`tolerance`). 3DS non cité dans le mail : 0,04 € ou 0,0411 € accepté.
+    label: 'Hausse +2,79 % des frais fixes (01/01/2027)',
+    notice: 'Mail Mollie du 30/11/2026 : « À partir du 1er janvier, nous augmentons nos tarifs fixes de 2,79 % » (frais variables inchangés).',
+    from: '2027-01-01',
+    to: '2100-01-01',
+    tolerance: 0.0006,
+    rates: {
+      card_consumer:   { fixed: inflate(0.132), pct: 0.56 },
+      card_commercial: { fixed: inflate(0.25),  pct: 2.90 },
+      card_non_eea:    { fixed: inflate(0.25),  pct: 3.25 },
+      amex:            { fixed: inflate(0.134), pct: 2.17 },
+      cb:              { fixed: inflate(0.132), pct: 0.57 },
+      bancontact:      { fixed: inflate(0.228), pct: 1.33 },
+      threeds:         { fixed: [0.04, inflate(0.04)] },
     },
   },
 ];
@@ -85,6 +109,22 @@ const REFERENCE_GRIDS = [
     to: '2100-01-01',
     rates: {
       paybybank: { fixed: 0.15, pct: 0.45 },
+    },
+  },
+  {
+    label: 'Hausse +2,79 % des frais fixes (01/01/2027)',
+    notice: 'Mail Mollie du 30/11/2026 : « À partir du 1er janvier, nous augmentons nos tarifs fixes de 2,79 % » (méthodes de paiement, remboursements, chargebacks).',
+    from: '2027-01-01',
+    to: '2100-01-01',
+    tolerance: 0.0006,
+    rates: {
+      amex_non_eea: { fixed: inflate(0.25), pct: 2.9 },
+      chargeback: { fixed: inflate(25) },
+      alma_be_3x: { fixed: inflate(0.35), pct: 4.29 },
+      alma_fr_3x: { fixed: inflate(0.10), pct: 4.1 },
+      alma_fr_4x: { fixed: inflate(0.10), pct: 4.99 },
+      paybybank:  { fixed: inflate(0.15), pct: 0.45 },
+      refund:     { fixed: inflate(0.25) },
     },
   },
 ];

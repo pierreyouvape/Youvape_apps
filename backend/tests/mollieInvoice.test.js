@@ -137,5 +137,38 @@ const ORDERS_OCT = [
   assert.deepStrictEqual(fc.totals.coveredBy, [jun.invoiceNumber]);
   assert.ok(fc.checks.some((c) => c.title === 'Surfacturation remboursée par Mollie'));
 
-  console.log('✓ mollieInvoice : 10 scénarios OK');
+  // 11. Hausse de +2,79 % des frais fixes au 01/01/2027 (mail du 30/11/2026) :
+  //     nouveau tarif accepté exact ou arrondi au millième, 3DS ancien ou augmenté ;
+  //     au-delà de la hausse annoncée, anomalie.
+  const jan27 = (round, threeds) => {
+    const inv = clone(oct);
+    inv.periodStart = '2027-01-01'; inv.periodEnd = '2027-01-31';
+    inv.lines = inv.lines.map((l) => {
+      if (/Payer par Banque \(frais variables/.test(l.label)) {
+        const unrounded = l.base * 0.45 / 100; // Pay by Bank à 0,45 % depuis le 01/12/2026
+        return { ...l, rate: 0.45, unrounded, amount: Math.trunc(unrounded * 100 + 1e-9) / 100 };
+      }
+      if (l.rateUnit !== 'fixed') return l;
+      let rate = /3DS/.test(l.label) ? threeds : l.rate * 1.0279;
+      rate = round ? Math.round(rate * 1000) / 1000 : Math.round(rate * 1e6) / 1e6;
+      const unrounded = l.base * rate;
+      return { ...l, rate, unrounded, amount: Math.trunc(unrounded * 100 + 1e-9) / 100 };
+    });
+    inv.totalHT = r2(inv.lines.reduce((t, l) => t + l.amount, 0));
+    inv.summary = []; inv.prepaid = null;
+    return inv;
+  };
+  for (const [round, threeds] of [[false, 0.04], [true, 0.04], [false, 0.041116], [true, 0.041]]) {
+    const a27 = await auditInvoice(jan27(round, threeds), []);
+    const bad = a27.checks.filter((c) => c.level === 'error');
+    assert.deepStrictEqual(bad, [], `arrondi=${round} 3DS=${threeds} : ${JSON.stringify(bad)}`);
+  }
+  const over = jan27(false, 0.04);
+  const bcFix = over.lines.find((l) => l.label === 'Bancontact (frais fixes)');
+  bcFix.rate = 0.25; bcFix.unrounded = bcFix.base * 0.25; bcFix.amount = r2(bcFix.unrounded);
+  over.totalHT = r2(over.lines.reduce((t, l) => t + l.amount, 0));
+  const ao = await auditInvoice(over, []);
+  assert.ok(ao.checks.some((c) => c.title === 'Taux supérieur au contrat' && /2,79/.test(c.detail)), JSON.stringify(ao.checks.map((c) => c.title)));
+
+  console.log('✓ mollieInvoice : 11 scénarios OK');
 })().catch((e) => { console.error(e); process.exit(1); });

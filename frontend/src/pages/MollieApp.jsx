@@ -654,7 +654,8 @@ function ContractTab({ contract }) {
   const { contract: k, grids, reference, labels } = contract;
   const contractKeys = ['cb', 'card_consumer', 'card_commercial', 'card_non_eea', 'amex', 'bancontact', 'threeds'];
   const refKeys = [...new Set(reference.flatMap((g) => Object.keys(g.rates)))];
-  const fmtRate = (r) => (r ? [r.fixed != null && `${String(r.fixed).replace('.', ',')} €`, r.pct != null && `${String(r.pct).replace('.', ',')} %`].filter(Boolean).join(' + ') : '—');
+  const n4 = (v) => [].concat(v).map((x) => x.toLocaleString('fr-FR', { maximumFractionDigits: 4 })).join(' ou ');
+  const fmtRate = (r) => (r ? [r.fixed != null && `${n4(r.fixed)} €`, r.pct != null && `${n4(r.pct)} %`].filter(Boolean).join(' + ') : '—');
   const today = new Date().toISOString().slice(0, 10);
   const dates = [
     ['Signé le', k.signedAt],

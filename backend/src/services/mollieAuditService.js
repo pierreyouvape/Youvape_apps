@@ -266,12 +266,15 @@ async function auditInvoice(inv, orders, ctx = {}) {
     }
     if (!skipRate) {
     const refGrids = cls.inContract ? [] : referenceFor(cls.rateKey, inv.periodStart, inv.periodEnd);
-    const candidates = cls.inContract
-      ? grids.map((g) => g.rates[cls.rateKey]?.[field]).filter((v) => v != null)
-      : refGrids.map((g) => g.rates[cls.rateKey]?.[field]).filter((v) => v != null);
-    const notice = refGrids.map((g) => g.notice).filter(Boolean).pop();
+    // Un tarif peut avoir plusieurs valeurs admises (tableau) et une tolérance
+    // d'arrondi quand Mollie n'a pas dit comment il arrondit (hausse du 01/01/2027).
+    const usedGrids = cls.inContract ? grids : refGrids;
+    const accepted = usedGrids.flatMap((g) => [].concat(g.rates[cls.rateKey]?.[field] ?? [])
+      .map((v) => ({ v, tol: field === 'fixed' && g.tolerance ? g.tolerance : 1e-9 })));
+    const candidates = accepted.map((a) => a.v);
+    const notice = usedGrids.map((g) => g.notice).filter(Boolean).pop();
     out.expectedRate = candidates.length ? Math.min(...candidates) : null;
-    if (candidates.length && !candidates.some((c) => Math.abs(c - l.rate) < 1e-9)) {
+    if (candidates.length && !accepted.some((a) => Math.abs(a.v - l.rate) < a.tol)) {
       const ref = Math.min(...candidates);
       const delta = l.rateUnit === 'pct' ? l.base * (l.rate - ref) / 100 : l.base * (l.rate - ref);
       out.rateGap = r2(delta);
@@ -279,7 +282,7 @@ async function auditInvoice(inv, orders, ctx = {}) {
       if (cls.inContract && delta > 0) {
         overcharge += delta;
         out.issues.push('Taux supérieur au contrat');
-        const clause = (inv.periodStart || '') < CONTRACT.inflationEarliest
+        const clause = notice ? notice : (inv.periodStart || '') < CONTRACT.inflationEarliest
           ? `Hausse interdite avant le ${CONTRACT.inflationEarliest.split('-').reverse().join('/')} (clause inflation) ; seule une hausse imposée par les banques, notifiée 1 mois avant, est possible.`
           : 'Hausse possible seulement si Mollie l\'a notifiée au moins 1 mois avant (inflation +2 à +5 % une fois par an, ou hausse imposée par les banques).';
         add('error', 'Taux supérieur au contrat', `${what}. ${clause}`, r2(delta));
@@ -462,8 +465,10 @@ async function loadOrderRows(from, to) {
 
 /** Tarif en vigueur à une date pour une ligne classée (contrat ou tarif standard). */
 function rateAt(cls, field, date) {
-  if (cls.inContract) return gridsFor(date, date).map((g) => g.rates[cls.rateKey]?.[field]).find((v) => v != null) ?? null;
-  return referenceFor(cls.rateKey, date, date).map((g) => g.rates[cls.rateKey]?.[field]).filter((v) => v != null).pop() ?? null;
+  // Plusieurs valeurs admises (ex. 3DS en 2027) : on estime avec la plus haute, par prudence.
+  const one = (v) => (Array.isArray(v) ? Math.max(...v) : v);
+  if (cls.inContract) return one(gridsFor(date, date).map((g) => g.rates[cls.rateKey]?.[field]).find((v) => v != null) ?? null);
+  return one(referenceFor(cls.rateKey, date, date).map((g) => g.rates[cls.rateKey]?.[field]).filter((v) => v != null).pop() ?? null);
 }
 
 /** Arrondit au centime en gardant la somme exacte (plus forts restes). */
