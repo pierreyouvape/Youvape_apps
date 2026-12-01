@@ -1218,6 +1218,7 @@ Voir `yousync/AVANT-DE-MODIFIER.md`.
 - **Onglet Catégories** (`categoriesController.VALID_ORDER_STATUSES`) : contenait le statut **fantôme `wc-wms_cp_delivered`** et **oubliait `wc-shipped` + `wc-awaiting-delivery`** (sous-comptage).
 - **Correctif** : partout, liste blanche des 6 statuts payés (`wc-completed, wc-delivered, wc-processing, wc-awaiting-delivery, wc-shipped, wc-being-delivered`), cohérente avec Financier/Analyse.
 - **Règle** : pour toute stat de ventes/CA, **toujours filtrer en liste blanche des 6 statuts payés**, jamais en liste noire (le shop a des statuts custom + `wc-checkout-draft` très volumineux).
+- **Exception Financier (01/12/2026)** : `financierController.ACTIVE_STATUSES` ajoute `wc-refunded` aux 6 statuts. Le Financier calcule un CA NET (ventes − avoirs datés `refund_date`) : exclure les commandes remboursées retirait leur montant deux fois et faisait baisser après coup les mois clos. Les stats de ventes sans déduction d'avoirs (Produits, Catégories, Marques…) gardent les 6 statuts.
 - **Choix assumé** : la tab Produits reste sur `post_date` (pas `paid_date`) car elle est cross-checkée contre Metorik qui indexe sur la date de commande ; l'écart `paid_date`/`post_date` > 1 j ne concerne que ~0,4 % des commandes.
 - **Bonus** : `ProductsStatsTab` préremplissait les dates du sélecteur perso via `toISOString()` (UTC → veille en soirée), remplacé par `localFmt`.
 
