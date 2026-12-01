@@ -58,6 +58,9 @@ const sendOne = (r) => (r.direction === 'site_to_shop'
     sku: r.sku,
     qty: r.qty_site,
     comment: `Transfert n°${r.transfer_id} vers ${shop(r.warehouse_id)}${r.user_name ? ` · ${r.user_name}` : ''}`,
+    // BMS coupé : identifiant stable (renvoi sans doublon) et ligne du journal.
+    movementId: `trf-${r.id}`,
+    journal: { kind: 'transfert', label: `Transfert vers ${shop(r.warehouse_id)}`, reference: `TRF-${r.transfer_id}`, person: r.user_name || null },
   })
   : shopOut(r));
 

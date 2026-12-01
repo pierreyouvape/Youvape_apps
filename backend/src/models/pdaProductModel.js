@@ -16,6 +16,11 @@
 
 const pool = require('../config/database');
 const bmsApiModel = require('./bmsApiModel');
+// BMS coupé (02/12/2026) : stock lu sur le site (+ notre réservé), emplacements
+// et mouvements chez nous / par le plugin. Chargé à l'appel (dépendance circulaire
+// avec siteStock).
+const bmsCut = require('../services/bmsCut');
+const siteStock = () => require('../services/siteStock');
 
 const BMS_WAREHOUSE_ID = 270;
 
@@ -112,8 +117,32 @@ const search = async (query) => {
 
 // ── Stock BMS ───────────────────────────────────────────────────────────────
 
-/** Stock et emplacement de l'entrepôt, lus à l'instant dans BMS. */
+/**
+ * Sans BMS : disponible = stock du site, physique = disponible + réservé par nos
+ * commandes « à expédier », emplacement = le nôtre. Même forme que BMS.
+ */
+const readOwnStock = async (sku) => {
+  const { rows: [p] } = await pool.query(
+    `SELECT stock, shelf_location FROM products
+      WHERE sku = $1 AND post_status <> 'trash'
+      ORDER BY (post_status = 'publish') DESC, id DESC LIMIT 1`,
+    [String(sku)]
+  );
+  if (!p) throw httpError(404, 'Produit inconnu du site.');
+  const available = Number(p.stock) || 0;
+  const reserved = (await siteStock().reservedBySku([sku])).get(String(sku)) || 0;
+  return {
+    available,
+    physical: available + reserved,
+    reserved,
+    toShip: reserved,
+    location: p.shelf_location ? String(p.shelf_location).trim() : null,
+  };
+};
+
+/** Stock et emplacement de l'entrepôt, lus à l'instant dans BMS (ou chez nous, BMS coupé). */
 const readBmsStock = async (sku) => {
+  if (await bmsCut.isCut()) return readOwnStock(sku);
   let stocks;
   try {
     stocks = await bmsApiModel.apiCall(`/advanced-stock/product/${encodeURIComponent(sku)}/stocks`);
@@ -159,8 +188,29 @@ const getProduct = async (productId) => {
 // La liste des emplacements BMS (383 au 05/10/2026) bouge rarement : 1 h de cache.
 let locationsCache = { list: null, expiry: 0 };
 
+// Liste des emplacements gardée chez nous : la photo de celle de BMS, reprise à
+// chaque lecture tant qu'il tourne, plus tout emplacement déjà porté par un produit.
+const LOCATIONS_KEY = 'warehouse_locations';
+
+const ownLocations = async () => {
+  const [{ rows: [saved] }, { rows: used }] = await Promise.all([
+    pool.query('SELECT config_value FROM app_config WHERE config_key = $1', [LOCATIONS_KEY]),
+    pool.query(`SELECT DISTINCT trim(shelf_location) AS code FROM products
+                 WHERE shelf_location IS NOT NULL AND trim(shelf_location) <> ''`),
+  ]);
+  let list = [];
+  try { list = JSON.parse(saved?.config_value || '[]'); } catch { list = []; }
+  const all = new Set([...(Array.isArray(list) ? list : []), ...used.map(r => r.code)].map(String).filter(Boolean));
+  return [...all].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+};
+
 const listLocations = async () => {
   if (locationsCache.list && Date.now() < locationsCache.expiry) return locationsCache.list;
+  if (await bmsCut.isCut()) {
+    const list = await ownLocations();
+    locationsCache = { list, expiry: Date.now() + 5 * 60 * 1000 };
+    return list;
+  }
   const limit = 200;
   let list = [];
   for (let offset = 0; ; offset += limit) {
@@ -170,6 +220,12 @@ const listLocations = async () => {
   }
   list.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
   locationsCache = { list, expiry: Date.now() + 60 * 60 * 1000 };
+  // Photo gardée pour l'après-BMS (sans faire échouer la lecture).
+  pool.query(
+    `INSERT INTO app_config (config_key, config_value, updated_at) VALUES ($1, $2, NOW())
+     ON CONFLICT (config_key) DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = NOW()`,
+    [LOCATIONS_KEY, JSON.stringify(list)]
+  ).catch((e) => console.error('[PDA] Photo des emplacements non gardée :', e.message));
   return list;
 };
 
@@ -207,7 +263,8 @@ const setLocation = async (productId, rawCode, user) => {
   if (!code) throw httpError(400, `Emplacement inconnu de BMS : « ${String(rawCode || '').trim()} ».`);
 
   const before = await readBmsStock(r.sku);
-  if (before.location !== code) {
+  // BMS coupé : l'emplacement ne vit plus que chez nous.
+  if (before.location !== code && !(await bmsCut.isCut())) {
     await bmsApiModel.apiCall(
       `/advanced-stock/product/${encodeURIComponent(r.sku)}/warehouse/${BMS_WAREHOUSE_ID}`, 'PUT',
       { shelf_location: code }
@@ -345,11 +402,35 @@ const createMovement = async (productId, { reason, direction, qty, comment }, us
 
   if (direction === 'out') {
     const stock = await readBmsStock(r.sku);
-    if (n > stock.physical) throw httpError(400, `Stock physique BMS insuffisant : ${stock.physical}.`);
+    if (n > stock.physical) throw httpError(400, `Stock physique insuffisant : ${stock.physical}.`);
   }
 
   const note = String(comment || '').trim();
   const comments = ['PDA', user.name || user.email, def.label, note].filter(Boolean).join(' · ').slice(0, 100);
+
+  if (await bmsCut.isCut()) {
+    // Journal PDA d'abord : son id donne au mouvement un identifiant stable.
+    const { rows: [entry] } = await log({
+      productId, sku: r.sku, userId: user.id, action: 'movement', reason,
+      qty: direction === 'in' ? n : -n, comment: note || null,
+    });
+    try {
+      await siteStock().move({
+        sku: r.sku, qty: n, direction, comment: comments, movementId: `pda-${entry.id}`,
+        checkPhysical: false, // contrôlé juste au-dessus
+        journal: {
+          kind: reason === 'defectueux' ? 'defectueux' : 'pda',
+          label: `PDA · ${def.label} ${direction === 'in' ? 'entrée' : 'sortie'}`,
+          person: user.name || user.email || null,
+        },
+      });
+    } catch (error) {
+      // Rien de sûr côté site : la ligne du journal PDA ne doit pas faire croire au mouvement.
+      if (!error.uncertain) await pool.query('DELETE FROM pda_product_log WHERE id = $1', [entry.id]);
+      throw httpError(502, error.message);
+    }
+    return getProduct(productId);
+  }
   const bmsProductId = await findBmsProductId(r.sku);
   const created = await bmsApiModel.apiCall('/v2/stock-movements', 'POST', {
     product_id: bmsProductId,

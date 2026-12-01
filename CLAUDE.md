@@ -594,6 +594,44 @@ rien (ni site, ni BMS). But : prouver qu'elle enverrait **les mêmes commandes**
 - Pas d'historique des statuts en base : le moment où une commande entre dans une liste ne se prouve que par
   cette marche en parallèle. Lot 2 (à la bascule) : le Picking lit notre liste, onglet « À vérifier ».
 
+### Journal des mouvements de stock (fiche produit, 01/12/2026)
+
+Onglet « Mouvements de stock » de `/products/:id`, **une déclinaison à la fois** (jamais mélangées sur
+le parent). Trois colonnes par ligne : **Physique** (baisse au prélèvement), **Réservé** (commandes payées
+pas encore prélevées), **Disponible** = physique − réservé. Code : `stockJournalRules.js` (pur, testé :
+`tests/stockJournal.test.js`), `stockJournalService.js`, `components/products/StockJournalTab.jsx`.
+
+- `stock_movements` = mouvements physiques. **Avant la coupure de BMS** : recopie de `/v2/stock-movements`
+  (cron `1-56/5`, `filters[id][from]`, ⚠️ 200 par page maximum, la pagination par `offset` met 5 s par page).
+  `new_qty` de BMS = physique après mouvement, chaîne exacte. **Après la coupure** (`bmsCut.isCut()`) : écrits
+  par **`recordMovement()`, point d'entrée UNIQUE** (siteStock.moveOnSite, résultat `applied` seulement). Ne
+  jamais l'appeler avant la coupure : doublon avec la recopie BMS. Un seul dernier appel BMS après la coupure
+  rattrape les mouvements datés d'avant elle (`app_config.stock_journal_bms_final_read`), puis plus aucun.
+- **Après la coupure, le physique baisse au PRÉLÈVEMENT** (Pierre, 01/12/2026) : `syncPicking` relit
+  `picking_wave_lines` (scannées + saisies, vagues créées après la coupure, ≤ 5 min de retard) et écrit une
+  ligne « Prélèvement » par vague et SKU, avec le picker. Les pièces sont attribuées aux commandes de la vague
+  dans son ordre (`allocatePicked`, table `stock_picking_allocations`) et leur réservé tombe au même instant
+  (`preleve`). Au packing rien ne bouge : la ligne affiche les commandes étiquetées à la place de la vague.
+  Commande retirée de la vague / vague annulée, sans étiquette : « Remis en rayon » + réservé rendu (`remise`).
+  À l'étiquette, seul le reste non prélevé sort (« Expédition (sans prélèvement scanné) », vague manuelle sans
+  PDA…), une fois par commande (`stock_label_exits`). Ne pas ajouter d'appel `'expedition'` ailleurs.
+- Physique des lignes de l'app = dernier physique BMS + leurs qty dans l'ordre des dates, **calculé à la
+  lecture** (un prélèvement relu après coup s'insère à sa place). `physical_after` stocké = indicatif.
+- **Mouvements parasites jamais chargés** : tout id < 15310996 (installation de BMS, paires forçage +
+  expédition avant l'import du stock du 13/10/2025) et la régularisation du 19/11/2026 (`Shipment #` /
+  `Force stock to ship` du 19/11 22h au 20/11 + la remise en stock du 20/11). Le physique des mouvements
+  pris dans ce trou est corrigé (`prepareBatch`).
+- `stock_reservation_events` = le réservé, suivi par NOUS (BMS n'a pas d'historique du réservé) : `payee` quand
+  la commande entre dans la liste « à expédier » (`toShipShadowService.computeOurs`, datée du paiement),
+  `liberee` quand elle en sort sans étiquette, `expediee` au même instant que sa sortie de stock,
+  `expediee_sans_mouvement` si l'étiquette a 24 h sans sortie. La liste se compare à « payée − libérée »,
+  jamais au réservé restant (une commande prélevée reste dans la liste jusqu'à l'étiquette).
+  Réservé/disponible vides avant `app_config.stock_reserved_since` (posée au premier passage).
+- Personnes BMS d'avant l'app : 543 Franck, 544 Elena, 562 Céline, 561 appli PDA BMS ; 523 = l'app (nom dans
+  le motif, après « · »).
+- Reprise : `node src/scripts/importBmsStockMovements.js --file <ndjson> [--apply]`. Migration
+  `add_stock_journal.sql` AVANT le code.
+
 ### Bloquer une commande (Picking, fiche commande — 30/10/2026)
 
 - Une commande en vague n'est plus dans les listes du Picking : on la bloque depuis

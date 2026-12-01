@@ -38,10 +38,19 @@ const pushOne = async (r) => {
   if (mv.direction === 'out') {
     const stock = await pdaProductModel.readBmsStock(r.sku);
     if (mv.qty > stock.physical) {
-      throw new Error(`Stock physique BMS (${stock.physical}) inférieur à la sortie (${mv.qty}) : il a bougé depuis le comptage, faites recompter.`);
+      throw new Error(`Stock physique (${stock.physical}) inférieur à la sortie (${mv.qty}) : il a bougé depuis le comptage, faites recompter.`);
     }
   }
   const comments = ['Inventaire', r.inventory_name, r.user_name].filter(Boolean).join(' · ').slice(0, 100);
+  if (await require('./bmsCut').isCut()) {
+    // BMS coupé : l'écart part au stock du site par le plugin (identifiant stable par ligne).
+    const out = await require('./siteStock').move({
+      sku: r.sku, qty: mv.qty, direction: mv.direction, comment: comments,
+      movementId: `inv-${r.id}`, checkPhysical: false,
+      journal: { kind: 'inventaire', label: `Inventaire${r.inventory_name ? ` · ${r.inventory_name}` : ''}`, person: r.user_name || null },
+    });
+    return { movementId: out.ref, qty: gap };
+  }
   const bmsProductId = await pdaProductModel.findBmsProductId(r.sku);
   let created;
   try {

@@ -52,6 +52,8 @@ const STEPS = {
   site: {
     send: async (r) => siteStock.removeFromSite({
       sku: r.sku, qty: r.qty, comment: `Prélèvement boutique n°${r.id}${signature(r)}`,
+      movementId: `prel-${r.id}`,
+      journal: { kind: 'prelevement', label: 'Prélèvement boutique', reference: `n°${r.id}`, person: r.user_name || null },
     }),
     done: (id, out) => pool.query(
       `UPDATE boutique_prelevements SET site_status = 'sent', site_ref = $2, site_at = NOW(), site_error = NULL WHERE id = $1`,
@@ -68,6 +70,8 @@ const STEPS = {
   site_undo: {
     send: async (r) => siteStock.returnToSite({
       sku: r.sku, qty: r.qty, comment: `Annulation prélèvement boutique n°${r.id}${r.canceller_name ? ` · ${r.canceller_name}` : ''}`,
+      movementId: `prel-undo-${r.id}`,
+      journal: { kind: 'prelevement', label: 'Annulation prélèvement boutique', reference: `n°${r.id}`, person: r.canceller_name || null },
     }),
     done: (id, out) => pool.query(
       `UPDATE boutique_prelevements SET site_undo_status = 'sent', site_undo_ref = $2, site_undo_at = NOW(), site_undo_error = NULL WHERE id = $1`,

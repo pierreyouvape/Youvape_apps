@@ -12,6 +12,7 @@ import SalesByCountryPieChart from '../components/charts/SalesByCountryPieChart'
 import PeriodFilter from '../components/PeriodFilter';
 import CopyButton from '../components/CopyButton';
 import SupplierRefsTable from '../components/purchases/SupplierRefsTable';
+import StockJournalTab from '../components/products/StockJournalTab';
 import WcStatus from '../components/WcStatus';
 import { formatPrice } from '../utils/formatNumber';
 import { LinkBox } from '../utils/navHelpers';
@@ -750,7 +751,10 @@ const ProductDetail = () => {
           <button style={tabStyle('barcodes')} onClick={() => handleTabChange('barcodes')}>Codes-barres</button>
           <button style={tabStyle('suppliers')} onClick={() => handleTabChange('suppliers')}>Fournisseurs</button>
           <button style={tabStyle('receptions')} onClick={() => handleTabChange('receptions')}>Stockages</button>
+          <button style={tabStyle('movements')} onClick={() => handleTabChange('movements')}>Mouvements de stock</button>
         </div>
+
+        {activeTab === 'movements' && <StockJournalTab productId={id} />}
 
         {/* ==================== TAB: STATS ==================== */}
         {activeTab === 'stats' && (

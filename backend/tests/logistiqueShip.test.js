@@ -122,6 +122,26 @@ test('un seul colis par commande et par passage', () => {
   assert.deepStrictEqual(out.map(l => l.id), [1, 3]);
 });
 
+console.log('Coupure de BMS (02/12/2026)');
+
+test('mail seulement pour une étiquette émise APRÈS la coupure', () => {
+  const cut = new Date('2026-12-02T06:00:00.000Z');
+  assert.strictEqual(rules.notifyForLabel(new Date('2026-12-02T05:59:59.000Z'), cut), false);
+  assert.strictEqual(rules.notifyForLabel(new Date('2026-12-02T06:00:00.000Z'), cut), true);
+  assert.strictEqual(rules.notifyForLabel(new Date('2026-12-02T09:12:00.000Z'), cut), true);
+  // BMS pas coupé : jamais de mail, c'est lui qui le fait partir.
+  assert.strictEqual(rules.notifyForLabel(new Date('2026-12-02T09:12:00.000Z'), null), false);
+  assert.strictEqual(rules.notifyForLabel('pas une date', cut), false);
+});
+
+test('ligne après coupure : notify_customer passe à true, le reste ne change pas', () => {
+  const label = { ...base, carrier_code: 'colissimo', tracking_number: '6A12345678901', bms_ship_title: 'La Poste : Colissimo - Domicile sans signature' };
+  const before = rules.buildShipLine(label);
+  const after = rules.buildShipLine(label, { notify: true });
+  assert.strictEqual(after.notify_customer, true);
+  assert.deepStrictEqual({ ...after, notify_customer: false }, before);
+});
+
 if (failures) {
   console.log(`\n${failures} test(s) en échec`);
   process.exit(1);

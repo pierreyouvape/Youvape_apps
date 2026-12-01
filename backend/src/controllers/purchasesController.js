@@ -779,6 +779,15 @@ const purchasesController = {
       if (!order) {
         return res.status(404).json({ success: false, error: 'Commande non trouvée' });
       }
+      // BMS coupé : « envoyer » = la commande est passée chez le fournisseur,
+      // attendue en réception. Rien ne part plus nulle part.
+      if (await require('../services/bmsCut').isCut()) {
+        await pool.query(
+          "UPDATE purchase_orders SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'draft'",
+          [orderId]
+        );
+        return res.json({ success: true, data: await purchaseOrderModel.getById(orderId), skipped_items: [] });
+      }
       if (order.bms_po_id) {
         return res.status(400).json({ success: false, error: `Commande déjà envoyée à BMS (PO #${order.bms_po_id})` });
       }

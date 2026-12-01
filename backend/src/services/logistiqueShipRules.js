@@ -55,7 +55,7 @@ const shipmentId = (labelId) => `label-${labelId}`;
  *        `created_at_tz` (Date), `replace` (une autre étiquette de la commande
  *        est déjà sur le site)
  */
-const buildShipLine = (label) => {
+const buildShipLine = (label, { notify = false } = {}) => {
   const pickup = isPickup(label);
   return {
     shipment_id: shipmentId(label.id),
@@ -67,8 +67,22 @@ const buildShipLine = (label) => {
     tracking_number: label.tracking_number || '',
     tracking_url: pickup ? '' : trackingUrlFor(label),
     shipped_at: new Date(label.created_at_tz).toISOString(),
-    notify_customer: false,
+    // Tant que BMS tourne, c'est lui qui pose le statut et fait partir le mail :
+    // ici, jamais de mail. BMS coupé, c'est cet envoi qui fait tout (statut + mail).
+    notify_customer: Boolean(notify),
   };
+};
+
+/**
+ * Mail au client pour cette étiquette ? Seulement si elle a été émise APRÈS la
+ * coupure de BMS : avant, BMS a déjà posé le statut et envoyé le mail.
+ * @param {Date|string} createdAt - émission de l'étiquette
+ * @param {?Date} cutAt - coupure de BMS (null = pas coupé)
+ */
+const notifyForLabel = (createdAt, cutAt) => {
+  if (!cutAt) return false;
+  const t = new Date(createdAt).getTime();
+  return Number.isFinite(t) && t >= new Date(cutAt).getTime();
 };
 
 /** Codes du plugin qui disent « rien n'a été fait, renvoyer » (§8). */
@@ -105,6 +119,6 @@ const onePerOrder = (labels) => {
 };
 
 module.exports = {
-  siteCarrierLabel, trackingUrlFor, buildShipLine, classifyResult, onePerOrder, shipmentId,
+  siteCarrierLabel, trackingUrlFor, buildShipLine, notifyForLabel, classifyResult, onePerOrder, shipmentId,
   MAX_ATTEMPTS, RETRYABLE_CODES,
 };

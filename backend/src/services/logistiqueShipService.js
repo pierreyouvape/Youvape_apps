@@ -20,6 +20,7 @@
 const pool = require('../config/database');
 const logistiqueService = require('./logistiqueService');
 const rules = require('./logistiqueShipRules');
+const bmsCut = require('./bmsCut');
 
 /** Lignes par appel : 100 lignes ≈ 14 s mesurées en préprod, sous le budget de 20 s du plugin. */
 const BATCH_SIZE = 50;
@@ -110,11 +111,13 @@ const runDue = async () => {
     }
 
     const todo = rules.onePerOrder(due.filter(l => l.wp_order_id));
+    // BMS coupé : les étiquettes émises depuis partent AVEC statut et mail.
+    const cutAt = await bmsCut.cutAt();
     for (let i = 0; i < todo.length; i += BATCH_SIZE) {
       const batch = todo.slice(i, i + BATCH_SIZE);
       let results;
       try {
-        results = await logistiqueService.postBatch('/order/ship', 'shipments', batch.map(rules.buildShipLine));
+        results = await logistiqueService.postBatch('/order/ship', 'shipments', batch.map((l) => rules.buildShipLine(l, { notify: rules.notifyForLabel(l.created_at_tz, cutAt) })));
       } catch (error) {
         // Plugin absent ou désactivé : on n'use pas les tentatives, il sera là au prochain passage.
         if (error.code === 'PLUGIN_ABSENT') {

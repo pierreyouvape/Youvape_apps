@@ -127,7 +127,91 @@ const writeSnapshot = async (snapshots) => {
   }
 };
 
+/**
+ * BMS coupé (02/12/2026) : la « photo » est remplie par NOTRE règle à expédier
+ * (toShipShadowService.computeOurs, comparée à BMS sans écart durable du 24/11
+ * au 01/12/2026). Mêmes tables, donc tout le Picking (vues, vagues, réservé,
+ * clôture) continue sans changer. Tout article à expédier est réservé : le site
+ * l'a déjà retiré du disponible au paiement.
+ */
+const doRefreshWithoutBms = async () => {
+  const r = await require('./toShipShadowService').computeOurs();
+  if (!r) throw new Error('Règle « à expédier » éteinte (app_config.picking_shadow_since absente) : le Picking n\'a plus de liste.');
+  const numbers = [...r.ours.keys()];
+  const skus = [...new Set([...r.ours.values()].flatMap(m => [...m.keys()]))];
+  const [{ rows: orders }, { rows: products }] = await Promise.all([
+    pool.query(
+      `SELECT wp_order_id::text AS n,
+              trim(concat_ws(' ', COALESCE(NULLIF(shipping_first_name, ''), billing_first_name),
+                                  COALESCE(NULLIF(shipping_last_name, ''), billing_last_name))) AS name,
+              COALESCE(NULLIF(shipping_country, ''), billing_country) AS country
+         FROM orders WHERE wp_order_id::text = ANY($1::text[])`,
+      [numbers]
+    ),
+    pool.query(
+      `SELECT DISTINCT ON (sku) sku, post_title FROM products
+        WHERE sku = ANY($1::text[]) AND post_status <> 'trash'
+        ORDER BY sku, (post_status = 'publish') DESC, id DESC`,
+      [skus]
+    ),
+  ]);
+  const orderBy = new Map(orders.map(o => [o.n, o]));
+  const nameBy = new Map(products.map(p => [p.sku, p.post_title]));
+  const snapshots = numbers.map((n) => {
+    const info = r.oursInfo.get(n) || {};
+    const o = orderBy.get(n) || {};
+    return {
+      orderNumber: n,
+      bmsOrderId: null,
+      status: 'processing',
+      createdAt: null, // le Picking date par paid_date / post_date de la commande
+      bmsWaveId: null,
+      shippingMethod: info.shipping_method || null,
+      shipName: o.name || null,
+      shipCountry: o.country || null,
+      lines: [...r.ours.get(n).entries()].map(([sku, qty]) => ({
+        sku, name: nameBy.get(sku) || sku, toShip: Number(qty) || 0, reserved: Number(qty) || 0,
+      })),
+    };
+  }).filter(s => s.lines.some(l => l.toShip > 0));
+
+  // Une commande dont un remboursement attend la lecture de ses lignes sort de
+  // notre règle quelques minutes (refundLinesService, */10). Sortie de la photo,
+  // elle passerait pour EXPÉDIÉE (pickingModel.SHIPPED_SQL) et sa vague se
+  // clôturerait : on garde ses lignes précédentes jusqu'à la lecture.
+  const kept = new Set(snapshots.map(s => s.orderNumber));
+  const { rows: waiting } = await pool.query(
+    `SELECT b.order_number, b.shipping_method, b.ship_name, b.ship_country
+       FROM picking_bms_orders b
+       JOIN orders o ON o.wp_order_id::text = b.order_number
+      WHERE NOT (b.order_number = ANY($1::text[]))
+        AND EXISTS (SELECT 1 FROM refunds r WHERE r.wp_order_id = o.wp_order_id AND r.lines_synced_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM shipment_labels sl WHERE sl.order_number = b.order_number AND sl.status = 'active')`,
+    [[...kept]]
+  );
+  if (waiting.length) {
+    const { rows: lines } = await pool.query(
+      'SELECT order_number, sku, product_name, qty_to_ship, qty_reserved FROM picking_bms_lines WHERE order_number = ANY($1::text[])',
+      [waiting.map(w => w.order_number)]
+    );
+    for (const w of waiting) {
+      snapshots.push({
+        orderNumber: w.order_number, bmsOrderId: null, status: 'processing', createdAt: null, bmsWaveId: null,
+        shippingMethod: w.shipping_method, shipName: w.ship_name, shipCountry: w.ship_country,
+        lines: lines.filter(l => l.order_number === w.order_number)
+          .map(l => ({ sku: l.sku, name: l.product_name, toShip: l.qty_to_ship, reserved: l.qty_reserved })),
+      });
+    }
+  }
+  await writeSnapshot(snapshots);
+
+  const closed = await require('../models/pickingModel').closeShippedWaves();
+  if (closed.length) console.log(`[Picking] Vague(s) clôturée(s) : ${closed.join(', ')}`);
+  return { orders: snapshots.length, closedWaves: closed, recoveredOrders: [], syncedAt: new Date(), source: 'app' };
+};
+
 const doRefresh = async () => {
+  if (await require('./bmsCut').isCut()) return doRefreshWithoutBms();
   const waves = await fetchAll('/v2/in-progress?filters[status]=new');
   const bmsWaves = new Map(waves.map(w => [String(w.reference), w.batch_id]));
 

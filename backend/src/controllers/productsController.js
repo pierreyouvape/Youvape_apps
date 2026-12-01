@@ -895,6 +895,9 @@ exports.deleteProductBarcode = async (req, res) => {
  */
 exports.fetchBmsBarcode = async (req, res) => {
   try {
+    if (await require('../services/bmsCut').isCut()) {
+      return res.status(409).json({ success: false, error: 'BMS est coupé : les codes-barres se saisissent chez nous (réception, PDA, fiche produit).' });
+    }
     const productId = parseInt(req.params.id);
     const product = await pool.query('SELECT id, sku FROM products WHERE wp_product_id = $1', [productId]);
     if (!product.rows[0]?.sku) {
@@ -980,7 +983,41 @@ exports.isPlausibleBarcode = isPlausibleBarcode;
  * requalifié à la main par un opérateur, ou une quantité par carton saisie au
  * scan, doit survivre à tous les passages suivants.
  */
+/**
+ * Codes-barres depuis la fiche WooCommerce (champ « GTIN, UPC, EAN… »,
+ * `products.global_unique_id`, ramené par yousync). Remplace la synchro BMS à
+ * la coupure : les codes se saisissent surtout en réception chez nous, mais le
+ * créateur de fiche en met parfois un sur le site. Ajout seulement, en code
+ * unité, jamais un code déjà porté par un AUTRE produit (le packing résoudrait
+ * au hasard).
+ */
+exports.syncBarcodesFromSite = async () => {
+  const { rows } = await pool.query(`
+    SELECT p.id, trim(p.global_unique_id) AS code
+      FROM products p
+     WHERE p.post_status <> 'trash'
+       AND p.product_type IN ('simple', 'variation')
+       AND trim(COALESCE(p.global_unique_id, '')) <> ''
+       AND NOT EXISTS (SELECT 1 FROM product_barcodes b WHERE b.barcode = trim(p.global_unique_id))
+  `);
+  let added = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    if (!isPlausibleBarcode(r.code)) { skipped++; continue; }
+    const res = await pool.query(
+      `INSERT INTO product_barcodes (product_id, barcode, type)
+       SELECT $1, $2, 'unit'
+        WHERE NOT EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = $2)
+       ON CONFLICT (product_id, barcode) DO NOTHING`,
+      [r.id, r.code]
+    );
+    added += res.rowCount;
+  }
+  return { added, skipped, total: rows.length };
+};
+
 exports.syncBarcodesFromBMS = async () => {
+  await require('../services/bmsCut').assertNotCut('La synchronisation depuis BMS');
   console.log('[BMS Barcode Sync] Debut...');
   try {
     // Tous les produits ayant un SKU : on ne se limite plus à ceux dépourvus de
@@ -1084,6 +1121,17 @@ const shelfLocationCache = new Map(); // sku -> { locations, expiry }
 const SHELF_LOCATION_TTL = 10 * 60 * 1000;
 
 const getShelfLocationsCached = async (sku) => {
+  // BMS coupé : l'emplacement ne vit plus que chez nous (products.shelf_location).
+  if (await require('../services/bmsCut').isCut()) {
+    const { rows: [p] } = await pool.query(
+      `SELECT shelf_location, stock FROM products WHERE sku = $1 AND post_status <> 'trash'
+        ORDER BY (post_status = 'publish') DESC, id DESC LIMIT 1`,
+      [sku]
+    );
+    return p?.shelf_location
+      ? [{ warehouse_id: 270, warehouse: 'Entrepôt', location: String(p.shelf_location).trim(), quantity: Number(p.stock) || 0 }]
+      : [];
+  }
   const cached = shelfLocationCache.get(sku);
   if (cached && Date.now() < cached.expiry) return cached.locations;
 
@@ -1149,6 +1197,29 @@ exports.getBmsLocations = async (req, res) => {
     });
   } catch (error) {
     console.error('Error fetching BMS locations:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+/**
+ * Journal des mouvements de stock (onglet « Mouvements de stock »).
+ * GET /api/products/:id/stock-journal?variation=<wp_product_id>&limit=100&offset=0
+ * Produit variable : sans `variation`, seulement la liste des déclinaisons et
+ * leurs trois chiffres du jour (jamais de journal mélangé).
+ */
+exports.getStockJournal = async (req, res) => {
+  try {
+    const wpId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(wpId)) return res.status(400).json({ success: false, error: 'Produit invalide' });
+    const data = await require('../services/stockJournalService').getJournal(wpId, {
+      variation: req.query.variation ? parseInt(req.query.variation, 10) : null,
+      limit: Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500),
+      offset: Math.max(parseInt(req.query.offset, 10) || 0, 0)
+    });
+    if (!data) return res.status(404).json({ success: false, error: 'Produit introuvable' });
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('Error fetching stock journal:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 };
@@ -1255,6 +1326,7 @@ const fetchShelfLocations = async (sku) => {
 };
 
 exports.syncShelfLocationsFromBMS = async () => {
+  await require('../services/bmsCut').assertNotCut('La synchronisation depuis BMS');
   console.log('[BMS Shelf Sync] Debut...');
   const { rows: products } = await pool.query(`
     SELECT id, sku FROM products

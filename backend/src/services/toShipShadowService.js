@@ -58,6 +58,46 @@ const loadItems = async (orderNumbers) => {
   return byOrder;
 };
 
+// Commandes candidates : statut « à expédier », payées depuis la date de début.
+const CANDIDATES_SQL = `
+      SELECT o.wp_order_id::text AS order_number, o.post_status AS status, o.shipping_method,
+             ${PAID_TEXT} AS paid_at, ${PAID_LABEL} AS paid_label,
+             EXISTS (SELECT 1 FROM shipment_labels sl
+                      WHERE sl.order_number = o.wp_order_id::text AND sl.status = 'active') AS has_label,
+             EXISTS (SELECT 1 FROM refunds r
+                      WHERE r.wp_order_id = o.wp_order_id AND r.lines_synced_at IS NULL) AS pending_refund
+        FROM orders o
+       WHERE o.post_status = ANY($1::text[])
+         AND COALESCE(o.paid_date, o.post_date) >= $2::timestamp`;
+
+/** Notre liste : commandes candidates qui passent la règle, avec leurs articles. */
+const pickOurs = (candidates, itemsByOrder, statuses, since) => {
+  const ours = new Map();
+  const oursInfo = new Map();
+  for (const c of candidates) {
+    const lines = rules.orderLines(itemsByOrder.get(c.order_number));
+    const o = { status: c.status, hasActiveLabel: c.has_label, pendingRefund: c.pending_refund, paidAt: c.paid_at };
+    if (!rules.isToShip(o, lines, { statuses, since })) continue;
+    ours.set(c.order_number, lines);
+    oursInfo.set(c.order_number, c);
+  }
+  return { ours, oursInfo };
+};
+
+/**
+ * Notre liste « à expédier » seule, sans la photo BMS (journal de stock : le
+ * réservé). null si le service est éteint.
+ * @returns {Promise<?{ours: Map<string, Map<string, number>>, oursInfo: Map<string, object>}>}
+ */
+const computeOurs = async () => {
+  const since = await readSince();
+  if (!since) return null;
+  const statuses = rules.wcStatuses(await getToShipStatuses());
+  const { rows: candidates } = await pool.query(CANDIDATES_SQL, [statuses, since]);
+  const itemsByOrder = await loadItems(candidates.map(c => c.order_number).filter(n => /^\d+$/.test(n)));
+  return pickOurs(candidates, itemsByOrder, statuses, since);
+};
+
 /**
  * Les deux listes, filtrées sur la date de début.
  * @returns {Promise<?{ours, oursInfo, bms, itemsByOrder, nowParis}>} null si le service est éteint
@@ -68,16 +108,7 @@ const computeLists = async () => {
   const statuses = rules.wcStatuses(await getToShipStatuses());
 
   const [{ rows: candidates }, { rows: bmsOrders }, { rows: bmsLines }, { rows: [{ now_paris: nowParis }] }] = await Promise.all([
-    pool.query(`
-      SELECT o.wp_order_id::text AS order_number, o.post_status AS status, o.shipping_method,
-             ${PAID_TEXT} AS paid_at, ${PAID_LABEL} AS paid_label,
-             EXISTS (SELECT 1 FROM shipment_labels sl
-                      WHERE sl.order_number = o.wp_order_id::text AND sl.status = 'active') AS has_label,
-             EXISTS (SELECT 1 FROM refunds r
-                      WHERE r.wp_order_id = o.wp_order_id AND r.lines_synced_at IS NULL) AS pending_refund
-        FROM orders o
-       WHERE o.post_status = ANY($1::text[])
-         AND COALESCE(o.paid_date, o.post_date) >= $2::timestamp`, [statuses, since]),
+    pool.query(CANDIDATES_SQL, [statuses, since]),
     pool.query(`
       SELECT b.order_number, b.bms_status AS status,
              to_char(COALESCE(o.paid_date, o.post_date, b.bms_created_at), 'YYYY-MM-DD HH24:MI:SS') AS paid_at
@@ -94,15 +125,7 @@ const computeLists = async () => {
     .filter(n => /^\d+$/.test(n));
   const itemsByOrder = await loadItems(numbers);
 
-  const ours = new Map();
-  const oursInfo = new Map();
-  for (const c of candidates) {
-    const lines = rules.orderLines(itemsByOrder.get(c.order_number));
-    const o = { status: c.status, hasActiveLabel: c.has_label, pendingRefund: c.pending_refund, paidAt: c.paid_at };
-    if (!rules.isToShip(o, lines, { statuses, since })) continue;
-    ours.set(c.order_number, lines);
-    oursInfo.set(c.order_number, c);
-  }
+  const { ours, oursInfo } = pickOurs(candidates, itemsByOrder, statuses, since);
 
   // Le Picking plafonne la photo par ce qui reste dans WooCommerce pour les
   // commandes à article remboursé (pickingModel.refundedLeftBySku).
@@ -280,4 +303,4 @@ const runMails = async () => {
   return { diffs, checks };
 };
 
-module.exports = { compareWithPhoto, runMails, computeLists, diffsToMail, checksToMail, SINCE_KEY };
+module.exports = { compareWithPhoto, runMails, computeLists, computeOurs, loadItems, diffsToMail, checksToMail, SINCE_KEY };

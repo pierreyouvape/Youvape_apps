@@ -405,6 +405,7 @@ const supplierModel = {
    * - Met à jour les existants
    */
   syncFromBMS: async () => {
+    await require('../services/bmsCut').assertNotCut('La synchronisation des fournisseurs depuis BMS');
     const bmsSuppliers = await bmsApiModel.getSuppliers();
     const client = await pool.connect();
 
@@ -523,6 +524,7 @@ const supplierModel = {
    * skipPackQty où pack_qty doit rester à 1 (bug prix ×10).
    */
   syncProductSuppliersFromBMS: async () => {
+    await require('../services/bmsCut').assertNotCut('La synchronisation depuis BMS');
     // 1. Fournisseurs locaux avec bms_id
     const suppliersResult = await pool.query(
       'SELECT id, name, code, bms_id FROM suppliers WHERE bms_id IS NOT NULL AND is_active = true ORDER BY name'

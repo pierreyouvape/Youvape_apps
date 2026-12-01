@@ -1052,6 +1052,8 @@ async function applyTariffs(supplierId, orderId, tariffs, db = pool) {
 async function pushPricesToBms(bmsPoId, applied) {
   const aReporter = applied.filter((a) => a.orderLine && a.orderLine.price != null);
   if (!bmsPoId || aReporter.length === 0) return;
+  // BMS coupé : le prix vit chez nous seulement (purchase_order_items, déjà écrit).
+  if (await require('../services/bmsCut').isCut()) return;
 
   const norm = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
 

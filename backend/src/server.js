@@ -216,6 +216,7 @@ app.listen(PORT, async () => {
   setupShipmentTrackingCron();
   setupChronopostClaimsCron();
   setupToShipShadowCron();
+  require('./services/cronService').setupStockJournalCron(); // Journal des mouvements de stock (fiche produit)
 
   // Rappels des tâches récurrentes de l'app Tableau (écran + email) - chaque minute
   setupTableauRemindersCron();

@@ -649,6 +649,19 @@ const restock = async (id, user) => {
     const qty = Number(claimed.qty);
     try {
       const comments = [`Retour n°${id}`, `cmd ${line.wp_order_id}`, user.name || user.email].join(' · ').slice(0, 100);
+      if (await require('../services/bmsCut').isCut()) {
+        // BMS coupé : entrée au stock du site par le plugin. L'identifiant tient à la
+        // ligne et à ce qui était déjà rentré : une relance après un échec renvoie
+        // le même, le site ne l'écrit pas deux fois.
+        await require('../services/siteStock').returnToSite({
+          sku: line.sku, qty, comment: comments,
+          movementId: `ret-${line.id}-${line.restocked_qty}`,
+          journal: { kind: 'retour', label: 'Retour client', reference: `Retour n°${id}`, orderNumber: String(line.wp_order_id), person: user.name || user.email || null },
+        });
+        // (bms_movement_id est un n° BMS, bigint : l'identifiant du site n'y va pas.)
+        restocked += qty;
+        continue;
+      }
       const bmsProductId = await findBmsProductId(line.sku);
       const created = await bmsApiModel.apiCall('/v2/stock-movements', 'POST', {
         product_id: bmsProductId,
@@ -665,7 +678,7 @@ const restock = async (id, user) => {
         'UPDATE customer_return_lines SET restocked_qty = $2, restocked_at = NULL WHERE id = $1',
         [line.id, line.restocked_qty]
       );
-      console.error(`[Retours] Remise en stock BMS refusée (retour ${id}, ${line.sku}) :`, error.message);
+      console.error(`[Retours] Remise en stock refusée (retour ${id}, ${line.sku}) :`, error.message);
       errors.push(`${line.name} : ${error.message}`);
     }
   }

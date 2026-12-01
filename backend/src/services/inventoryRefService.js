@@ -33,6 +33,15 @@ class RateLimitedError extends Error {}
 
 /** Physique BMS de l'entrepôt ; null si BMS ne connaît pas le SKU. */
 const readPhysical = async (sku) => {
+  // BMS coupé : physique = stock du site + réservé par nos commandes à expédier.
+  if (await require('./bmsCut').isCut()) {
+    try {
+      return (await require('./siteStock').readSiteStock(sku)).physical;
+    } catch (error) {
+      if (/inconnu/i.test(error.message)) return null;
+      throw error;
+    }
+  }
   let stocks;
   try {
     stocks = await bmsApiModel.apiCall(`/advanced-stock/product/${encodeURIComponent(sku)}/stocks`);

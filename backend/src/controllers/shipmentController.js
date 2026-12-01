@@ -20,6 +20,7 @@ const shipmentLabelModel = require('../models/shipmentLabelModel');
 const shippingMethodMapModel = require('../models/shippingMethodMapModel');
 const pickingModel = require('../models/pickingModel');
 const bmsShipmentConfirmService = require('../services/bmsShipmentConfirmService');
+const bmsCut = require('../services/bmsCut');
 const { getAdapter } = require('../services/carriers');
 const { getAccount } = require('../services/carriers/accounts');
 const { stampOrderNumber } = require('../services/carriers/labelPdf');
@@ -101,7 +102,8 @@ const createShipmentLabel = async ({
     packedBy,
     pdfBase64,
     cn23Base64,
-    bmsShipStatus: expectsBmsConfirmation({ adapter, trackingNumber }) ? 'pending' : 'skipped',
+    // BMS coupé : plus aucune confirmation attendue, la reprise n'a rien à rejouer.
+    bmsShipStatus: !(await bmsCut.isCut()) && expectsBmsConfirmation({ adapter, trackingNumber }) ? 'pending' : 'skipped',
     // Exactement le libellé que la confirmation va envoyer : c'est lui que la
     // reprise renverra, pour ne pas étiqueter un point de retrait Colissimo en
     // « Domicile sans signature ».
@@ -128,13 +130,22 @@ const createShipmentLabel = async ({
  * @param {?string} title - Colissimo rend un libellé par étiquette (domicile,
  *        signature, point de retrait) ; les autres s'en tiennent au leur.
  */
-const confirmShipmentInBms = (adapter, labelId, orderNumber, trackingNumber, title = null) =>
-  bmsShipmentConfirmService.confirmNow({
+const confirmShipmentInBms = async (adapter, labelId, orderNumber, trackingNumber, title = null) => {
+  // BMS coupé : c'est l'envoi au site (`order/ship` du plugin) qui pose le statut
+  // et envoie le mail. On le lance tout de suite plutôt que d'attendre le cron
+  // de 5 min ; il ne fait rien s'il tourne déjà.
+  if (await bmsCut.isCut()) {
+    require('../services/logistiqueShipService').runDue()
+      .catch((error) => console.error('[Suivi → site] Envoi immédiat :', error.message));
+    return;
+  }
+  return bmsShipmentConfirmService.confirmNow({
     labelId,
     orderNumber,
     trackingNumber,
     title: title || adapter.bmsShipmentTitle
   });
+};
 
 /**
  * Charge la commande et son point relais.
@@ -694,6 +705,7 @@ const makeCarrierHandlers = (carrierCode) => {
    */
   const confirmBmsShipment = async (req, res) => {
     try {
+      await bmsCut.assertNotCut('La confirmation d\'expédition');
       const resultat = await bmsShipmentConfirmService.confirmLabelById(req.params.id);
       res.json({ success: true, ...resultat });
     } catch (error) {

@@ -19,6 +19,11 @@
 
 const pool = require('../config/database');
 const bmsApiModel = require('./bmsApiModel');
+// BMS coupé (02/12/2026) : la réception n'a plus de ligne BMS à viser. Les pièces
+// entrent au stock du site par le plugin (siteStock), une ligne à la fois, avec
+// un identifiant stable par (réception, ligne) : revalider après un échec
+// renvoie les mêmes, le site ne double rien.
+const bmsCut = require('../services/bmsCut');
 
 /** Unités de stock attendues sur une ligne : la commande peut compter en packs. */
 const UNITS_EXPECTED = 'poi.qty_ordered * COALESCE(poi.units_per_qty, 1)';
@@ -65,7 +70,7 @@ async function openSession(purchaseOrderId, userId, db = pool) {
   const commande = commandes[0];
   if (!commande) throw new Error('Commande introuvable');
 
-  const lignesBms = await fetchBmsLines(commande.bms_po_id);
+  const lignesBms = (await bmsCut.isCut()) ? [] : await fetchBmsLines(commande.bms_po_id);
 
   const client = await db.connect();
   try {
@@ -270,6 +275,59 @@ function normaliserMotifs(motifs) {
   return propre;
 }
 
+/**
+ * BMS coupé : chaque ligne comptée entre au stock du site. Tout ou rien côté
+ * enregistrement : si une seule ligne échoue, on lève AVANT d'écrire quoi que ce
+ * soit chez nous ; les lignes déjà passées reviendront « already » à la
+ * revalidation (même identifiant), sans doubler le stock.
+ */
+async function envoyerAuSite(session, lignes, userId, db = pool) {
+  const siteStock = require('../services/siteStock');
+  const { rows: [po] } = await db.query(
+    `SELECT po.order_number, po.bms_po_id, s.name AS supplier_name,
+            (SELECT name FROM users WHERE id = $2) AS user_name
+       FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id
+      WHERE po.id = $1`,
+    [session.purchase_order_id, userId || null],
+  );
+  const reference = po?.order_number || `commande ${session.purchase_order_id}`;
+  const echecs = [];
+  const faits = [];
+  for (const l of lignes) {
+    const nom = l.supplier_sku || l.product_name || `ligne ${l.purchase_order_item_id}`;
+    if (!l.product_sku) {
+      echecs.push(`${nom} : produit sans SKU, inconnu du site`);
+      continue;
+    }
+    try {
+      const out = await siteStock.returnToSite({
+        sku: l.product_sku,
+        qty: l.units_counted,
+        comment: ['Réception', reference, po?.supplier_name, po?.user_name].filter(Boolean).join(' · '),
+        movementId: `rcpt-${session.id}-${l.purchase_order_item_id}`,
+        journal: {
+          kind: 'reception',
+          label: 'Réception fournisseur',
+          reference,
+          supplier: po?.supplier_name || null,
+          person: po?.user_name || null,
+        },
+      });
+      faits.push({ item: l.purchase_order_item_id, sku: l.product_sku, qty: l.units_counted, ref: out.ref, stockAfter: out.stockAfter });
+    } catch (error) {
+      echecs.push(`${nom} : ${error.message}`);
+    }
+  }
+  if (echecs.length) {
+    throw new Error(
+      `${echecs.length} ligne(s) ne sont pas entrées au stock du site, la réception n'est pas enregistrée :\n`
+      + echecs.join('\n')
+      + `\n\nLe comptage est conservé. Revalider est sans risque : les ${faits.length} ligne(s) déjà entrées ne le seront pas deux fois.`,
+    );
+  }
+  return { site: true, lines: faits };
+}
+
 async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   const motifsParItem = normaliserMotifs(motifs);
   const { rows: sessions } = await db.query(
@@ -288,6 +346,7 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   const { rows: toutes } = await db.query(
     `SELECT c.purchase_order_item_id, c.bms_line_id, c.units_counted, c.added_at_reception,
             poi.supplier_sku, poi.product_name, ${UNITS_EXPECTED} AS units_expected,
+            (SELECT p.sku FROM products p WHERE p.id = poi.product_id) AS product_sku,
             COALESCE(poi.units_received, 0) AS units_received,
             poi.unit_price / GREATEST(COALESCE(poi.units_per_qty, 1), 1) AS piece_price
        FROM reception_counts c
@@ -324,6 +383,13 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
     );
   }
 
+  const coupe = await bmsCut.isCut();
+  let reponse;
+  const envoye = new Map(lignes.map((l) => [l.purchase_order_item_id, l.units_counted]));
+  const nonEnvoyes = [];
+  if (coupe) {
+    reponse = await envoyerAuSite(session, lignes, userId, db);
+  } else {
   const sansLien = lignes.filter((l) => !l.bms_line_id);
   if (sansLien.length > 0) {
     // Le message disait « pas d'équivalent dans BMS » en listant des SKU, ce qui
@@ -357,9 +423,6 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   // compté, et s'il refuse, on replie sur ce qu'il peut encore prendre. Le
   // premier appel n'ayant rien écrit, ce repli ne double aucune réception.
   const envoiDemande = lignes.map((l) => ({ id: Number(l.bms_line_id), qty: l.units_counted }));
-  const envoye = new Map(lignes.map((l) => [l.purchase_order_item_id, l.units_counted]));
-  const nonEnvoyes = [];
-  let reponse;
   try {
     reponse = await bmsApiModel.apiCall(
       `/v2/purchase-orders/${bmsPoId}/receive`, 'POST', { items: envoiDemande },
@@ -395,6 +458,7 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
       );
     }
   }
+  } // fin de l'envoi à BMS
 
   let terminee = false;
   const client = await db.connect();
@@ -480,7 +544,13 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
-    // L'envoi BMS, lui, a bien eu lieu et ne s'annule pas : on le dit.
+    // L'envoi, lui, a bien eu lieu et ne s'annule pas : on le dit.
+    if (coupe) {
+      throw new Error(
+        `Les pièces sont ENTRÉES au stock du site mais la réception n'a pas pu être enregistrée chez nous (${e.message}). `
+        + 'Revalider est sans risque : le site ne les comptera pas deux fois.',
+      );
+    }
     throw new Error(
       `La réception est PARTIE dans BMS mais n'a pas pu être enregistrée chez nous (${e.message}). `
       + 'Ne pas la renvoyer : le stock BMS est déjà à jour.',
@@ -650,6 +720,7 @@ async function abandonSession(sessionId, db = pool) {
  * pas s'évaporer avec le comptage.
  */
 async function refreshFromBms(sessionId, db = pool) {
+  await bmsCut.assertNotCut('« Recharger depuis BMS »');
   const { rows: sessions } = await db.query(
     'SELECT * FROM reception_sessions WHERE id = $1',
     [sessionId],
@@ -893,7 +964,8 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
   );
   const produit = produits[0];
   if (!produit) throw new Error('Produit introuvable');
-  if (!produit.sku) throw new Error('Ce produit n\'a pas de SKU : BMS ne peut pas le référencer');
+  if (!produit.sku) throw new Error('Ce produit n\'a pas de SKU : il ne peut pas entrer en stock');
+  const coupe = await bmsCut.isCut();
 
   const { rows: commandes } = await db.query(
     `SELECT po.bms_po_id, s.bms_id AS bms_supplier_id
@@ -903,7 +975,7 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
     [session.purchase_order_id],
   );
   const bmsPoId = (commandes[0] || {}).bms_po_id;
-  if (!bmsPoId) throw new Error('Cette commande n\'existe pas dans BMS');
+  if (!bmsPoId && !coupe) throw new Error('Cette commande n\'existe pas dans BMS');
 
   // Le prix : celui de la réf. fournisseur, à défaut celui du lien. Une ligne
   // ajoutée à la réception n'a pas été négociée — le contrôle de facture
@@ -928,15 +1000,18 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
   // fournisseur d'abord, qui est le cas normal ; à défaut sans lui, car un
   // produit absent du catalogue BMS de CE fournisseur reste commandable — c'est
   // même la situation où l'on ajoute une ligne oubliée.
-  const bmsProductId = await trouverProduitBms(
-    produit.sku, (commandes[0] || {}).bms_supplier_id,
-  );
-
-  const creee = await bmsApiModel.apiCall(
-    `/v2/purchase-orders/${bmsPoId}/items`, 'POST',
-    { product_id: bmsProductId, qty: pieces, qty_pack: 1, price: Math.round(prix * 10000) / 10000 },
-  );
-  const ligneBms = creee.data || creee;
+  // BMS coupé : la ligne n'existe que chez nous.
+  let ligneBms = {};
+  if (!coupe) {
+    const bmsProductId = await trouverProduitBms(
+      produit.sku, (commandes[0] || {}).bms_supplier_id,
+    );
+    const creee = await bmsApiModel.apiCall(
+      `/v2/purchase-orders/${bmsPoId}/items`, 'POST',
+      { product_id: bmsProductId, qty: pieces, qty_pack: 1, price: Math.round(prix * 10000) / 10000 },
+    );
+    ligneBms = creee.data || creee;
+  }
 
   const client = await db.connect();
   try {
@@ -960,6 +1035,7 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
+    if (coupe) throw e;
     throw new Error(
       `La ligne est CRÉÉE dans BMS mais pas chez nous (${e.message}). `
       + 'Utilisez « Recharger depuis BMS » pour la reprendre.',

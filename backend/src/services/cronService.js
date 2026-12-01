@@ -4,6 +4,8 @@ const reviewsLog = require('../models/reviewsLog');
 const reviewsModel = require('../models/reviewsModel');
 const axios = require('axios');
 const { sendAlert } = require('./alertService');
+// BMS coupé (app_config.bms_cut_at) : les crons qui le lisent ou l'écrivent ne font plus rien.
+const bmsCut = require('./bmsCut');
 
 let currentCronJob = null;
 
@@ -234,6 +236,7 @@ const purchaseOrderModel = require('../models/purchaseOrderModel');
 let bmsCronJob = null;
 
 const syncBmsOrders = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     console.log('🔄 Sync automatique commandes BMS...');
     const result = await purchaseOrderModel.syncFromBMS();
@@ -359,6 +362,16 @@ const productsController = require('../controllers/productsController');
 let bmsBarcodeCronJob = null;
 
 const syncBmsBarcodes = async () => {
+  if (await bmsCut.isCut()) {
+    // BMS coupé : les codes viennent de la fiche WooCommerce (EAN).
+    try {
+      const r = await productsController.syncBarcodesFromSite();
+      if (r.added) console.log(`Codes-barres du site : ${r.added} ajouté(s) sur ${r.total} EAN non connus`);
+    } catch (error) {
+      console.error('Erreur codes-barres du site:', error.message);
+    }
+    return;
+  }
   try {
     const result = await productsController.syncBarcodesFromBMS();
     if (result.synced > 0) {
@@ -376,6 +389,7 @@ const syncBmsBarcodes = async () => {
 let bmsShelfLocationCronJob = null;
 
 const syncBmsShelfLocations = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     const result = await productsController.syncShelfLocationsFromBMS();
     console.log(`BMS Emplacements: ${result.withLocation}/${result.synced} produits avec emplacement`);
@@ -508,6 +522,7 @@ const { retryPendingTags } = require('./bmsOrderTagService');
 let bmsTagRetryCronJob = null;
 
 const runBmsTagRetry = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     await retryPendingTags();
   } catch (error) {
@@ -565,6 +580,7 @@ let bmsShipmentRetryCronJob = null;
 let bmsShipmentDigestCronJob = null;
 
 const runBmsShipmentRetry = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     await bmsShipmentConfirmService.retryPendingConfirmations();
   } catch (error) {
@@ -573,6 +589,7 @@ const runBmsShipmentRetry = async () => {
 };
 
 const runBmsShipmentDigest = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     await bmsShipmentConfirmService.reportStuckConfirmations();
   } catch (error) {
@@ -1017,6 +1034,7 @@ const supplierModel = require('../models/supplierModel');
 let productSuppliersLinkCronJob = null;
 
 const runProductSuppliersLink = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     const r = await supplierModel.syncProductSuppliersFromBMS();
     const bySupplier = r.details.reduce((acc, d) => {
@@ -1095,6 +1113,7 @@ const bmsShipmentSyncService = require('./bmsShipmentSyncService');
 let bmsShipmentSyncCronJob = null;
 
 const runBmsShipmentSync = async () => {
+  if (await bmsCut.isCut()) return;
   try {
     await bmsShipmentSyncService.syncRecent();
   } catch (error) {
@@ -1355,9 +1374,35 @@ const setupToShipShadowCron = () => {
   console.log('Cron mails à expédier (simulation) configure: 8h lun-sam, reprise horaire jusqu a 20h');
 };
 
+// ==================== JOURNAL DES MOUVEMENTS DE STOCK ====================
+
+let stockJournalCronJob = null;
+
+const setupStockJournalCron = () => {
+  if (stockJournalCronJob) {
+    stockJournalCronJob.stop();
+    stockJournalCronJob = null;
+  }
+  // Toutes les 5 min, 7 j/7 : recopie du journal BMS (jusqu'à la coupure) puis
+  // réservé qui suit la liste « à expédier ». Ne fait rien tant que
+  // l'historique n'est pas repris (scripts/importBmsStockMovements.js).
+  stockJournalCronJob = cron.schedule('1-56/5 * * * *', async () => {
+    try {
+      const r = await require('./stockJournalService').run();
+      if (r?.bms?.inserted || r?.shipped?.orders || r?.reserved?.payee || r?.reserved?.liberee || r?.reserved?.sansMouvement) {
+        console.log('[Journal stock]', JSON.stringify(r));
+      }
+    } catch (error) {
+      console.error('Erreur cron journal de stock:', error.message);
+    }
+  }, { timezone: 'Europe/Paris' });
+  console.log('Cron journal de stock configure: toutes les 5 min');
+};
+
 module.exports = {
   setupCron,
   restartCron,
+  setupStockJournalCron,
   fetchReviewsAuto,
   setupBmsCron,
   setupComputedCostCron,

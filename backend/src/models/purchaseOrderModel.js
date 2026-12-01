@@ -4,6 +4,9 @@ const parserRegistry = require('../parsers');
 const supplierRefModel = require('./supplierRefModel');
 const { normalizeVerifiedPrice } = require('../utils/verifiedPrice');
 const receptionSessionModel = require('./receptionSessionModel');
+// BMS coupé (02/12/2026) : les commandes ne vivent plus que chez nous. Une
+// commande « envoyée » passe simplement en `sent`, attendue en réception.
+const bmsCut = require('../services/bmsCut');
 const { RECEPTION_INCOMPLETE } = require('../utils/receptionScope');
 
 // Warehouse ID principal BMS (Entrepot)
@@ -443,7 +446,7 @@ const purchaseOrderModel = {
         memePrix ? l.discount_percent : 0,
       ]);
 
-      if (order.bms_po_id) {
+      if (order.bms_po_id && !(await bmsCut.isCut())) {
         if (!product.sku) throw new Error('produit sans SKU, BMS ne peut pas le référencer');
         const norm = (v) => String(v || '').toLowerCase().trim();
         const bmsLignes = (await bmsApiModel.getPurchaseOrderItems(order.bms_po_id))
@@ -549,7 +552,7 @@ const purchaseOrderModel = {
           client, orderId, order.supplier_id, item, orderInPacks
         );
 
-        if (order.bms_po_id) {
+        if (order.bms_po_id && !(await bmsCut.isCut())) {
           if (!line.sku) throw new Error('produit sans SKU, BMS ne peut pas le référencer');
           const [bmsItem] = purchaseOrderModel.buildBmsItems([line], skipPackQty);
           if (!bmsItem.price) throw new Error('prix manquant');
@@ -612,7 +615,7 @@ const purchaseOrderModel = {
         FROM purchase_order_items WHERE purchase_order_id = $1
       `, [orderId]);
       let totalAmount = parseFloat(tot.ht);
-      if (order.bms_po_id) {
+      if (order.bms_po_id && !(await bmsCut.isCut())) {
         try {
           const relu = await bmsApiModel.apiCall(`/supplier/purchase-orders/${order.bms_po_id}`);
           const po = relu.data || relu;
@@ -835,8 +838,11 @@ const purchaseOrderModel = {
       // Réfs mappées à la main dans l'import PDF (cf. saveNewSupplierSkus)
       await purchaseOrderModel.saveNewSupplierSkus(client, data.supplier_id, data.new_supplier_skus);
 
-      // Si send_to_bms est true, créer la commande dans BMS
-      if (data.send_to_bms) {
+      // BMS coupé : « envoyer » = la commande est passée, attendue en réception.
+      if (data.send_to_bms && await bmsCut.isCut()) {
+        await client.query("UPDATE purchase_orders SET status = 'sent' WHERE id = $1 AND status = 'draft'", [order.id]);
+      } else if (data.send_to_bms) {
+        // Si send_to_bms est true, créer la commande dans BMS
         // Récupérer les credentials BMS de l'utilisateur connecté (si configurés)
         const userCreds = await client.query(
           'SELECT bms_email, bms_password FROM users WHERE id = $1', [userId]
@@ -936,6 +942,7 @@ const purchaseOrderModel = {
   // options.skipTotalCheck   : écart avec le total du document fournisseur assumé
   //                             (commande volontairement partielle / quantités ajustées).
   createInBMS: async (client, order, supplierId, items, bmsCredentials = null, options = {}) => {
+    await bmsCut.assertNotCut('L\'envoi de la commande à BMS');
     // Récupérer le bms_id du fournisseur
     const supplierResult = await client.query(
       'SELECT bms_id, name, code FROM suppliers WHERE id = $1',
@@ -1596,7 +1603,7 @@ const purchaseOrderModel = {
       // n'importe quelle valeur non vide (vérifié le 30/09/2026). Une réf effacée
       // chez nous reste donc en place chez lui — c'est BMS qui ne sait pas la
       // retirer, pas nous qui ne le demandons pas.
-      if (data.supplier_reference !== undefined && misAJour?.bms_po_id) {
+      if (data.supplier_reference !== undefined && misAJour?.bms_po_id && !(await bmsCut.isCut())) {
         const ref = String(data.supplier_reference || '').trim();
         if (ref) {
           try {
@@ -1761,6 +1768,7 @@ const purchaseOrderModel = {
    * ne doit jamais faire échouer l'enregistrement local déjà validé.
    */
   corrigerLignesDansBms: async (order, reappariements) => {
+    if (await bmsCut.isCut()) return [];
     const avertissements = [];
     if (!order || !order.bms_po_id || reappariements.length === 0) return avertissements;
 
@@ -1910,6 +1918,7 @@ const purchaseOrderModel = {
    *   la date de dernière synchro dans ce mode.
    */
   syncFromBMS: async ({ onlyBmsIds = null } = {}) => {
+    await require('../services/bmsCut').assertNotCut('La synchronisation depuis BMS');
     const cible = Array.isArray(onlyBmsIds) ? new Set(onlyBmsIds.map(Number)) : null;
     // 1. Lire la date du dernier import
     const configResult = await pool.query(
@@ -2445,6 +2454,7 @@ const purchaseOrderModel = {
    * - Met à jour received_date et status (received/partial)
    */
   syncReceptionsFromBMS: async () => {
+    await require('../services/bmsCut').assertNotCut('La synchronisation depuis BMS');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

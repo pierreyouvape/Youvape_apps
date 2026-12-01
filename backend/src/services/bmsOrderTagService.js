@@ -46,6 +46,8 @@ function detachTag(reference) {
 async function syncTicketOrderTag(ticket) {
   try {
     if (!ticket || !ticket.id) return;
+    // BMS coupé : plus personne ne regarde ses commandes, l'étiquette ne sert à rien.
+    if (await require('./bmsCut').isCut()) return;
 
     const newRef = ticket.order_id ? String(ticket.order_id).trim() : null;
     const taggedRef = ticket.bms_tagged_order_ref
@@ -101,6 +103,7 @@ async function syncTicketOrderTag(ticket) {
  * de polluer les logs. Best-effort : chaque échec reste loggué sans bloquer.
  */
 async function retryPendingTags() {
+  if (await require('./bmsCut').isCut()) return;
   const { rows } = await pool.query(
     `SELECT id, order_id, bms_tagged_order_ref
        FROM sav_tickets

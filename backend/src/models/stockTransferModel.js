@@ -537,7 +537,8 @@ const createSitePurchaseOrder = async (t, items, user, done, fail) => {
         units_per_qty: 1,
       })),
     }, user?.id || null);
-    if (created.bms_po_id) return done({ purchaseOrderId: created.id });
+    // BMS coupé : la commande d'achat n'existe que chez nous, attendue en réception.
+    if (created.bms_po_id || await require('../services/bmsCut').isCut()) return done({ purchaseOrderId: created.id });
     await fail(created.bms_error?.message || 'Commande créée mais non envoyée à BMS.', { purchaseOrderId: created.id });
     throw httpError(502, created.bms_error?.message || 'Commande créée mais non envoyée à BMS.');
   }
@@ -546,6 +547,10 @@ const createSitePurchaseOrder = async (t, items, user, done, fail) => {
   const po = await purchaseOrderModel.getById(poId);
   if (!po) throw httpError(404, 'La commande d\'achat de ce transfert a disparu.');
   if (po.bms_po_id) return done({ purchaseOrderId: po.id });
+  if (await require('../services/bmsCut').isCut()) {
+    await pool.query("UPDATE purchase_orders SET status = 'sent' WHERE id = $1 AND status = 'draft'", [po.id]);
+    return done({ purchaseOrderId: po.id });
+  }
   const { rows: lines } = await pool.query(
     `SELECT poi.*, p.sku, p.product_type, 1 AS pack_qty
        FROM purchase_order_items poi JOIN products p ON p.id = poi.product_id
