@@ -54,6 +54,8 @@ Le shop utilise des **statuts personnalisés** en plus des statuts natifs WC.
 - `wc-failed` — Échouée
 - `wc-checkout-draft` — Brouillon (panier abandonné)
 - `wc-refunded` — Remboursée (déduire le `refund_amount` depuis la table `refunds`)
+  ⚠️ **Sauf dans le Financier** (CA net = ventes − avoirs) : là, `wc-refunded` est COMPTÉE dans les ventes, sinon
+  la commande est retirée deux fois (cf. « Exception Financier », 01/12/2026).
 
 **Ne jamais filtrer uniquement sur `wc-completed` + `wc-processing`** — `wc-delivered` représente typiquement ~1 000 €/jour de CA invisible sinon.
 
@@ -929,6 +931,23 @@ Comparer le statut ET la date : une commande peut changer de statut à date iden
 Repli sur `wc/v3/orders` si la route du plugin ne répond pas, **bridé** car elle charge chaque
 commande côté site. `orders.post_status` n'est écrit que par la synchro : ne pas changer ça sans
 revoir le rattrapage, qui le remettrait à la valeur du site.
+
+### Contrôle financier base ↔ WooCommerce (`financeReconcileService`, 01/12/2026)
+
+Cron `20 5 * * *` : les 30 derniers jours (jusqu'à la veille), commande par commande, comparés à
+**WooCommerce Analytics** (`wc-analytics/reports/orders` : présence, statut, total TTC, TVA = TTC − `net_total`
+− port HT) et remboursement par remboursement (`wc/v3/refunds`). Écart → `wcOrderImportService.importOrder` +
+`refundLinesService.syncOrder(withRefunds)`, alerte mail, trace `app_config.finance_reconcile_last`.
+400 réparations par nuit au plus. Constat seul : `run({ repair: false })`.
+
+- Né de la réconciliation du 01/12/2026 : 1 044 commandes du 23-31/07/2025 et 76 du 16-18/02/2026
+  absentes, 78 avoirs nov. 2025–févr. 2026 absents, 1 553 commandes aux lignes produit incomplètes
+  (août 2025 → mars 2026). `orderReconcileService` ne voyait ni les lignes incomplètes, ni un avoir
+  perdu sur une commande à jour, et ne remonte que 5 jours.
+- **Metorik n'est plus accessible** : la référence du CA est WC Analytics (`reports/revenue/stats`,
+  HT = `total_sales − taxes`). Après rattrapage : écart < 200 €/mois de janv. 2025 à nov. 2026, dû aux
+  commandes à cheval sur deux mois (date de paiement).
+- Tests : `tests/financeReconcile.test.js` (cas réels).
 
 ### Frontend : un fichier par écran, bandeau de version par bloc (23/10/2026)
 

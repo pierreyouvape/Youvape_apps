@@ -1234,6 +1234,24 @@ const setupOrderReconcileCron = () => {
 };
 
 
+// ==================== CONTRÔLE FINANCIER BASE ↔ WOOCOMMERCE ====================
+
+let financeReconcileJob = null;
+
+const setupFinanceReconcileCron = () => {
+  if (financeReconcileJob) {
+    financeReconcileJob.stop();
+    financeReconcileJob = null;
+  }
+  // Chaque nuit, après le rattrapage des commandes de 4h40 : 30 jours comparés
+  // commande par commande (total, TVA, statut) et remboursement par remboursement.
+  financeReconcileJob = cron.schedule('20 5 * * *', () => require('./financeReconcileService').run(), {
+    timezone: 'Europe/Paris'
+  });
+  console.log('Cron controle financier configure: 5h20 (30 jours)');
+};
+
+
 // ==================== DOUBLONS DE COMMANDES CLIENTS ====================
 
 let orderDuplicatesCronJob = null;
@@ -1429,6 +1447,7 @@ module.exports = {
   setupInventoryRefCron,
   setupReturnsRefundCron,
   setupRefundLinesCron,
+  setupFinanceReconcileCron,
   setupOrderReconcileCron,
   setupOrderDuplicatesCron,
   setupDishonestOrdersCron,

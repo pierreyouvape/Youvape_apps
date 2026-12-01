@@ -731,6 +731,7 @@ async function computeComptable({ dateFrom, dateTo } = {}) {
 }
 
 exports.computeComptable = computeComptable;
+exports.orderVatCTE = orderVatCTE;
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * CA3 — formulaire 3310-CA3 (déclaration de TVA au régime réel normal)
