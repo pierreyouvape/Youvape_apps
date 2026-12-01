@@ -1197,7 +1197,12 @@ exports.getComptable = async (req, res) => {
       computeComptable({ dateFrom, dateTo }),
       computeCA3({ dateFrom, dateTo }),
     ]);
-    res.json({ success: true, ...result, ca3, dateFrom, dateTo });
+    // Contrôle en direct contre WooCommerce : le chiffre à déclarer n'est jamais
+    // affiché sans dire s'il est confirmé (décision Maxime, 01/12/2026).
+    const verification = dateFrom && dateTo
+      ? await require('../services/financeReconcileService').verifyPeriod({ dateFrom, dateTo }, result.totals)
+      : null;
+    res.json({ success: true, ...result, ca3, verification, dateFrom, dateTo });
   } catch (error) {
     console.error('Error in financier comptable:', error);
     res.status(500).json({ success: false, error: error.message });

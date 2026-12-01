@@ -631,7 +631,7 @@ const countryName = (code) => (code === '??' ? 'Inconnu' : getCountryName(code))
 
 // Construit et télécharge le PDF de la déclaration comptable.
 // detailed=true : détail par pays (paysage, 9 colonnes). detailed=false : totaux seuls (portrait).
-function exportComptablePDF({ rows, totals, periodLabel, range, detailed = true }) {
+function exportComptablePDF({ rows, totals, verification, periodLabel, range, detailed = true }) {
   const doc = new jsPDF({ orientation: detailed ? 'landscape' : 'portrait' });
   const pageWidth = doc.internal.pageSize.getWidth();
   let y = 18;
@@ -701,6 +701,25 @@ function exportComptablePDF({ rows, totals, periodLabel, range, detailed = true 
   for (const line of notes) {
     doc.text(line, 14, y);
     y += 4;
+  }
+
+  // Vérification WooCommerce : le document dit lui-même si le chiffre est confirmé.
+  // Police standard (WinAnsi) : pas de « − » ni d'emoji, remplacés.
+  const verif = verificationSummary(verification);
+  if (verif) {
+    y += 3;
+    const rgb = verif.level === 'ok' ? [46, 125, 50] : verif.level === 'attente' ? [190, 110, 0] : [178, 34, 34];
+    doc.setFontSize(9);
+    doc.setTextColor(...rgb);
+    const pdfText = (t) => t.replace(/−/g, '-').replace(/\u00A0/g, ' ');
+    doc.text(pdfText(`Verification WooCommerce : ${verif.title}`), 14, y);
+    y += 4;
+    doc.setFontSize(8);
+    doc.setTextColor(110);
+    for (const line of doc.splitTextToSize(pdfText(verif.detail), pageWidth - 28)) {
+      doc.text(line, 14, y);
+      y += 4;
+    }
   }
   y += 8;
 
@@ -927,6 +946,60 @@ function exportCA3PDF({ ca3, periodLabel, range }) {
   doc.save(`ca3_${suffix}.pdf`);
 }
 
+// Écart signé en euros, au centime : « +12,40 € », « −184,38 € ».
+const fmtEcart = (n) => {
+  const v = Math.round((n || 0) * 100) / 100;
+  const abs = Math.abs(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + abs + ' €';
+};
+const fmtDateTime = (iso) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString('fr-FR')} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+};
+
+// Texte de la vérification, partagé par l'écran et le PDF.
+// level : 'ok' (vert), 'attente' (orange : contrôle de nuit pas encore passé), 'ecart' / 'indisponible' (rouge).
+function verificationSummary(v) {
+  if (!v) return null;
+  const nightlyPending = v.nightly && v.nightly.covers === false;
+  if (v.status === 'indisponible') {
+    return { level: 'indisponible', title: 'Chiffre NON vérifié : WooCommerce n\'a pas répondu',
+      detail: 'Recharger la page plus tard. Ne pas déclarer un chiffre non vérifié.' };
+  }
+  const detail = `WooCommerce : ${fmtEur(v.wc.ht)} HT · ${fmtEur(v.wc.ttc)} TTC · ${fmtEur(v.wc.tva)} de TVA. `
+    + `Écart : ${fmtEcart(v.ecart.ht)} HT, ${fmtEcart(v.ecart.ttc)} TTC, ${fmtEcart(v.ecart.tva)} de TVA `
+    + `(toléré : ${fmtEur(v.tolerance_ht)} HT, commandes à cheval sur deux mois). Vérifié le ${fmtDateTime(v.checked_at)}.`;
+  if (v.status === 'ecart') {
+    return { level: 'ecart', title: `Écart de ${fmtEcart(v.ecart.ht)} HT avec WooCommerce : ne pas déclarer ce chiffre`, detail };
+  }
+  if (nightlyPending) {
+    return { level: 'attente', title: 'Concorde avec WooCommerce, mais le contrôle de nuit n\'a pas encore couvert la fin du mois',
+      detail: detail + ' Attendre le lendemain avant de déclarer.' };
+  }
+  return { level: 'ok', title: 'Confirmé par WooCommerce', detail };
+}
+
+function VerificationBanner({ verification }) {
+  const s = verificationSummary(verification);
+  if (!s) return null;
+  const palette = {
+    ok:           { bg: '#EDF8F0', border: '#BFE5C9', color: C.vert,   icon: '✓' },
+    attente:      { bg: '#FFF6E5', border: '#F5D9A3', color: C.orange, icon: '⏳' },
+    ecart:        { bg: '#FDF2F2', border: '#F5C6C6', color: C.rouge,  icon: '⚠' },
+    indisponible: { bg: '#FDF2F2', border: '#F5C6C6', color: C.rouge,  icon: '⚠' },
+  }[s.level];
+  return (
+    <div style={{ display: 'flex', gap: 12, padding: '14px 18px', borderRadius: 12, marginBottom: 20,
+      background: palette.bg, border: `1px solid ${palette.border}` }}>
+      <div style={{ fontSize: 18, lineHeight: 1.2, color: palette.color, fontWeight: 800 }}>{palette.icon}</div>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 800, color: palette.color }}>{s.title}</div>
+        <div style={{ fontSize: 12, color: C.grisF, marginTop: 4, lineHeight: 1.5 }}>{s.detail}</div>
+      </div>
+    </div>
+  );
+}
+
 function ComptableView({ data, loading, periodLabel, range, months, selectedMonth, onMonthChange }) {
   const [mode, setMode] = useState('detailed'); // 'detailed' | 'simple' | 'ca3'
   const detailed = mode === 'detailed';
@@ -983,7 +1056,7 @@ function ComptableView({ data, loading, periodLabel, range, months, selectedMont
           if (isCA3) {
             if (data.ca3) exportCA3PDF({ ca3: data.ca3, periodLabel, range });
           } else {
-            exportComptablePDF({ rows: data.rows, totals: data.totals, periodLabel, range, detailed });
+            exportComptablePDF({ rows: data.rows, totals: data.totals, verification: data.verification, periodLabel, range, detailed });
           }
         }}
         disabled={!data || loading || (isCA3 && !data.ca3)}
@@ -1036,6 +1109,7 @@ function ComptableView({ data, loading, periodLabel, range, months, selectedMont
     return (
       <>
         {header}
+        <VerificationBanner verification={data.verification} />
 
         {/* Des ventes aux bases déclarées — la CA3 est nette, l'écart doit rester visible */}
         {ca3.brut && ca3.avoirs && (
@@ -1251,6 +1325,7 @@ function ComptableView({ data, loading, periodLabel, range, months, selectedMont
   return (
     <>
       {header}
+      <VerificationBanner verification={data.verification} />
 
       {/* Récap en cascade : ventes − avoirs = à déclarer */}
       <div style={{ background: C.blanc, borderRadius: 14, padding: '20px 24px', marginBottom: 20, boxShadow: '0 1px 3px rgba(0,0,0,0.07), 0 0 0 1px rgba(0,0,0,0.05)' }}>

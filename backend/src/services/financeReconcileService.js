@@ -219,4 +219,52 @@ const run = async ({ days = DAYS, repair = true } = {}) => {
   }
 };
 
-module.exports = { run, findOrderGaps, findRefundGaps, LAST_RUN_KEY };
+// Écart HT au-delà duquel une période n'est pas confirmée. Mesuré le 01/12/2026 :
+// de janv. 2025 à nov. 2026, une fois les trous comblés, l'écart mensuel reste sous
+// 200 € — commandes à cheval sur deux mois, datées différemment des deux côtés.
+const VERIFY_TOLERANCE_HT = 200;
+
+/**
+ * Confronte les totaux de la déclaration comptable à WooCommerce Analytics, en direct.
+ * WC : TTC net = total_sales (ventes − remboursements), TVA = taxes, HT = TTC − TVA.
+ *
+ * Dit aussi si le contrôle de nuit a couvert la fin de la période (`nightly.covers`) :
+ * tant qu'il n'est pas passé, une commande perdue par la synchro n'a pas encore été
+ * réimportée, et la comparaison le montrerait en écart.
+ *
+ * Ne lève jamais : WC injoignable = statut 'indisponible', la déclaration s'affiche quand même.
+ */
+const verifyPeriod = async ({ dateFrom, dateTo }, totals) => {
+  const checkedAt = new Date().toISOString();
+  let nightly = null;
+  try {
+    const row = await appConfigModel.get(LAST_RUN_KEY);
+    const last = row?.config_value ? JSON.parse(row.config_value) : null;
+    if (last) nightly = { at: last.at, to: last.to, covers: !!(last.to && dateTo && last.to >= dateTo.slice(0, 10)) };
+  } catch { /* trace illisible : sans effet sur la comparaison */ }
+
+  try {
+    const data = await wcOrderImportService.wcRequest('get', '/reports/revenue/stats', null, 'wc-analytics', {
+      params: { after: `${dateFrom}T00:00:00`, before: `${dateTo.slice(0, 10)}T23:59:59`, interval: 'year' },
+      timeout: 60000,
+    });
+    const t = data && data.totals;
+    if (!t || t.total_sales === undefined || t.taxes === undefined) throw new Error('réponse inattendue');
+    const wc = { ttc: round2(Number(t.total_sales)), tva: round2(Number(t.taxes)) };
+    wc.ht = round2(wc.ttc - wc.tva);
+    const ecart = {
+      ttc: round2(totals.ca_ttc_net - wc.ttc),
+      ht: round2(totals.ca_ht_net - wc.ht),
+      tva: round2(totals.tva_net - wc.tva),
+    };
+    return {
+      status: Math.abs(ecart.ht) <= VERIFY_TOLERANCE_HT ? 'ok' : 'ecart',
+      tolerance_ht: VERIFY_TOLERANCE_HT,
+      wc, ecart, checked_at: checkedAt, nightly,
+    };
+  } catch (err) {
+    return { status: 'indisponible', error: err.response?.status ? `HTTP ${err.response.status}` : err.message, checked_at: checkedAt, nightly };
+  }
+};
+
+module.exports = { run, verifyPeriod, findOrderGaps, findRefundGaps, LAST_RUN_KEY, VERIFY_TOLERANCE_HT };
