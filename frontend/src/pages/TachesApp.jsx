@@ -38,6 +38,7 @@ const PAGES = {
   slack: { title: 'Slack', subtitle: 'Notifications dans #notifications-taches.', admin: true },
 };
 const BOARD_KEY = 'yv.taches.board';
+const TAB_KEY = 'yv.taches.tab';
 const EMPTY_FILTERS = { q: '', labels: [], notLabels: [], priority: '', status: '', person: null, openOnly: false, hideDone: false };
 
 /**
@@ -95,6 +96,10 @@ export default function TachesApp() {
   const isList = Boolean(boardTab) || currentTab === 'vue' || /^p-\d+$/.test(currentTab || '');
   const forcedPerson = boardTab?.person || null;
   const who = forcedPerson || f.person;
+  // Dernier onglet ouvert sur chaque tableau (gardé dans ce navigateur).
+  useEffect(() => {
+    if (boardTab && !id && boardId && boardId !== 'all') localStorage.setItem(`${TAB_KEY}.${boardId}`, currentTab);
+  }, [boardTab, id, boardId, currentTab]);
 
   const loadRefs = useCallback(async () => {
     try {
@@ -226,7 +231,9 @@ export default function TachesApp() {
   const goBoard = (bid) => {
     setBoardId(String(bid));
     setF(EMPTY_FILTERS);
-    navigate('/taches/tableau');
+    // Retour sur un tableau : son dernier onglet (Kanban, Anthony…), pas toujours « Tableau principal ».
+    const last = localStorage.getItem(`${TAB_KEY}.${bid}`);
+    navigate(`/taches/${last && boardTabs.some((t) => t.key === last) ? last : 'tableau'}`);
   };
   const currentFilters = () => ({ ...f, board_id: boardId === 'all' ? null : Number(boardId), person: f.person || forcedPerson || null });
   const saveAsView = () => setViewModal({ view: null });

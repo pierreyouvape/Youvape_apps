@@ -58,6 +58,8 @@ export default function TableView({
   const [selected, setSelected] = useState(() => new Set());
   const [moveTo, setMoveTo] = useState('');
   const [quick, setQuick] = useState({});
+  // Champs remplis sur la ligne « + Ajouter tâche », par groupe : personnes, dates, statut, priorité.
+  const [quickFields, setQuickFields] = useState({});
   const today = todayStr();
   const { sort, toggle } = useSort('table');
   // Glisser-déposer des lignes : `drag` = tâche saisie, `over` = { id, before }.
@@ -232,10 +234,43 @@ export default function TableView({
     const title = (quick[g.id] || '').trim();
     if (!title) return;
     try {
-      await tachesApi.createTask({ title, board_id: g.board_id, group_id: g.id });
+      await tachesApi.createTask({ title, board_id: g.board_id, group_id: g.id, ...(quickFields[g.id] || {}) });
       setQuick((s) => ({ ...s, [g.id]: '' }));
+      setQuickFields((s) => ({ ...s, [g.id]: {} }));
       onReload();
     } catch (e) { onError(apiError(e)); }
+  };
+  const setQuickField = (g, patch) => setQuickFields((s) => ({ ...s, [g.id]: { ...(s[g.id] || {}), ...patch } }));
+
+  /** Case de la ligne d'ajout, alignée sur la colonne : on prépare la tâche avant de l'ajouter. */
+  const quickCell = (d, g) => {
+    const q = quickFields[g.id] || {};
+    switch (d.key) {
+      case 'title': return (
+        <td key="title" style={{ ...td, textAlign: 'left' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input value={quick[g.id] || ''} onChange={(e) => setQuick((st) => ({ ...st, [g.id]: e.target.value }))}
+              onKeyDown={(e) => { if (e.key === 'Enter') quickAdd(g); }}
+              placeholder="+ Ajouter tâche"
+              style={{ border: 'none', outline: 'none', flex: 1, minWidth: 0, fontSize: 14, fontFamily: 'inherit', color: M.text, background: 'transparent' }} />
+            {(quick[g.id] || '').trim() && (
+              <button type="button" onClick={() => quickAdd(g)} style={{ ...btn(true), padding: '3px 10px', fontSize: 12 }}>Ajouter</button>
+            )}
+          </span>
+        </td>
+      );
+      case 'people': return <td key="people" style={td}><PeoplePicker title="Personne(s) de la tâche" value={q.people || []} members={members} onChange={(people) => setQuickField(g, { people })} /></td>;
+      case 'start': return <td key="start" style={{ ...td, padding: 0 }}><DateCell value={q.start_date || null} onChange={(v) => setQuickField(g, { start_date: v })} /></td>;
+      case 'end': return <td key="end" style={{ ...td, padding: 0 }}><DateCell value={q.due_date || null} onChange={(v) => setQuickField(g, { due_date: v })} /></td>;
+      case 'due': return <td key="due" style={td}><DateRange start={q.start_date || null} end={q.due_date || null} onChange={(b) => setQuickField(g, b)} /></td>;
+      case 'status': return (
+        <td key="status" style={{ ...mCell, opacity: q.manual_status ? 1 : 0.45 }} title="Statut de la nouvelle tâche (À faire si rien n'est choisi)">
+          <TaskStatusPill cell status={q.manual_status || 'a_faire'} onChange={(manual_status) => setQuickField(g, { manual_status })} />
+        </td>
+      );
+      case 'priority': return <td key="priority" style={{ ...mCell, opacity: q.priority ? 1 : 0.45 }}><PriorityPill cell priority={q.priority || null} onChange={(priority) => setQuickField(g, { priority })} /></td>;
+      default: return <td key={d.key} style={td} />;
+    }
   };
 
   /** Cellule d'une colonne pour une tâche. */
@@ -442,12 +477,13 @@ export default function TableView({
                   <tbody>
                     {g.id !== 'none' && (
                       <tr>
-                        <td colSpan={span} style={{ ...td, textAlign: 'left', paddingLeft: 82, borderRight: 'none' }}>
-                          <input value={quick[g.id] || ''} onChange={(e) => setQuick((s) => ({ ...s, [g.id]: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === 'Enter') quickAdd(g); }}
-                            placeholder="+ Ajouter tâche"
-                            style={{ border: 'none', outline: 'none', width: '100%', fontSize: 14, fontFamily: 'inherit', color: M.text }} />
-                        </td>
+                        {columns.map((d, i) => (
+                          <Fragment key={d.key}>
+                            {i === titleIdx && <td colSpan={2} style={td} />}
+                            {quickCell(d, g)}
+                          </Fragment>
+                        ))}
+                        {editable && <td style={{ ...td, borderRight: 'none' }} />}
                       </tr>
                     )}
                     {g.tasks.map((t) => {
