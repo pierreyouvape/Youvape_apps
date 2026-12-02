@@ -136,7 +136,38 @@ const isSameName = (site, nx) => {
  * par code-barres. `stats` : [{ cat, sub, nx_category_id, n, tot }] (1re par (cat, sub)).
  * Sûre si ≥ 90 % des paires de la même (catégorie, sous-catégorie) et au moins 10.
  */
-const pickCategory = (stats, cat, sub) => {
+/**
+ * Catégories caisse temporaires (opération commerciale, essai) : l'équipe y range
+ * provisoirement des fiches, elles ne disent rien de la famille du produit. Jamais
+ * apprises (02/12/2026 : 45 pods en « Black Friday » faisaient tomber POD à 81 %).
+ */
+const TEMP_NX_CATEGORIES = ['black friday', 'kit kiwi', 'test', 'zzzzzzzzzzzz'];
+const isTempNxCategory = (name) => TEMP_NX_CATEGORIES.includes(String(name || '').trim().toLowerCase());
+
+/**
+ * Catégorie imposée quand l'apprentissage ne suffit pas (02/12/2026). Les pods du
+ * site ne passent jamais les 90 % : l'équipe range les « Kit Pod … » (Drag S2,
+ * Atlantis LX…) en KIT INTEGRE / KIT ACCU. Mais un pod dont le nom ne commence
+ * PAS par « Kit » est en POD à 98 % (325 / 332 paires) : imposé. Les « Kit … »
+ * (60 % POD) restent à vérifier.
+ */
+const FORCED_CATEGORIES = [
+  { sub: 'Pod cigarette électronique', unless: /^\s*kit\b/i, category: 'POD' },
+];
+const forcedCategory = (sub, name, categories) => {
+  const rule = FORCED_CATEGORIES.find((f) => f.sub === sub && !f.unless.test(String(name || '')));
+  if (!rule) return null;
+  const hit = (categories || []).find((c) => String(c.name || '').trim().toUpperCase() === rule.category);
+  return hit ? { categoryId: String(hit.id), categoryName: hit.name, sure: true, forced: true } : null;
+};
+
+/**
+ * `opts` : { name } du produit du site et `categories` [{ id, name }] de Nextore,
+ * pour les catégories imposées. Sans eux, apprentissage seul.
+ */
+const pickCategory = (stats, cat, sub, { name = '', categories = null } = {}) => {
+  const forced = forcedCategory(sub, name, categories);
+  if (forced) return forced;
   const row = stats.find((s) => s.cat === cat && s.sub === sub) || null;
   if (!row) return { categoryId: null, sure: false };
   const share = Number(row.n) / Number(row.tot);
@@ -295,5 +326,5 @@ const pickBrand = (site, nxBrands) => {
 const priceGapPct = (sitePrice, nxPrice) => Math.round(((Number(nxPrice) - Number(sitePrice)) / Number(sitePrice)) * 1000) / 10;
 
 module.exports = {
-  normalize, tokens, similarity, closest, buildIndex, isSameName, isResistance, pickBrand, DOUBLON_SCORE, pickCategory, pickSubcategory, refineCategoryName, cartridgeKind, SITE_ATTRS_SQL, priceDecision, priceGapPct,
+  normalize, tokens, similarity, closest, buildIndex, isSameName, isResistance, pickBrand, DOUBLON_SCORE, pickCategory, TEMP_NX_CATEGORIES, isTempNxCategory, pickSubcategory, refineCategoryName, cartridgeKind, SITE_ATTRS_SQL, priceDecision, priceGapPct,
 };

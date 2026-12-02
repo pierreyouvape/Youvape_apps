@@ -841,6 +841,10 @@ prix **aligné sur `regular_price`** (prix normal, la remise WDR est exclue web)
   n'est pas sûre (≥ 90 % et ≥ 10 paires), « sans_ean » sans code-barres ; sinon **créé** (`createInNextore`).
   ⚠️ Un score de ressemblance ne suffit PAS pour un doublon : simulation du 10/11, 19 alertes dont 11 fausses
   (« Falcon Mini Strawberry Watermelon » ≠ « Falcon Mini Watermelon »). La règle stricte : 8 alertes, 8 vraies.
+- **Catégorie apprise** (`categoryStats` → `rules.pickCategory`) : catégories caisse temporaires jamais apprises
+  (`TEMP_NX_CATEGORIES` : Black Friday, Kit Kiwi, Test, Zzzz… — 45 pods en « Black Friday » le 02/12/2026). **Pods
+  imposés en POD** (`FORCED_CATEGORIES`, 02/12/2026) sauf nom commençant par « Kit » : l'équipe range les « Kit Pod … »
+  en KIT INTEGRE / ACCU, les pods n'atteignaient jamais 90 % (89 %) et aucun n'était créé (Pod Vast 10ml).
 - **Codes-barres** du site ajoutés à la fiche liée (jamais retirés) ; un code déjà sur une AUTRE fiche → « ean_conflit ».
   Un code du site sur plusieurs fiches → « ean_multiple » (doublons déjà présents dans Nextore).
 - ⚠️ **Alignement des prix COUPÉ depuis le 12/11/2026** (Maxime : plus aucun prix caisse modifié à cause du site ;

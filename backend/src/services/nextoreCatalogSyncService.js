@@ -74,14 +74,23 @@ const categoryStats = async () => {
         JOIN product_barcodes b ON b.product_id = p.id
         JOIN nextore_product_barcodes nb ON nb.barcode = b.barcode
         JOIN nextore_products np ON np.product_id = nb.product_id AND np.category_id IS NOT NULL
-       WHERE p.product_type IN ('simple', 'variation') AND ${UNIQUE_B}),
+       WHERE p.product_type IN ('simple', 'variation') AND ${UNIQUE_B}
+         -- Catégories temporaires (Black Friday…) : jamais apprises (rules.isTempNxCategory).
+         AND NOT EXISTS (SELECT 1 FROM nextore_categories c
+                          WHERE c.id = np.category_id::text AND lower(trim(c.name)) = ANY($1::text[]))),
     agg AS (
       SELECT cat, sub, category_id AS nx_category_id, count(*) AS n,
              sum(count(*)) OVER (PARTITION BY cat, sub) AS tot,
              row_number() OVER (PARTITION BY cat, sub ORDER BY count(*) DESC) AS rk
         FROM pairs GROUP BY 1, 2, 3)
     SELECT cat, sub, nx_category_id, (SELECT name FROM nextore_categories WHERE id = nx_category_id) AS nx_category_name,
-           n::int, tot::int FROM agg WHERE rk = 1`);
+           n::int, tot::int FROM agg WHERE rk = 1`, [rules.TEMP_NX_CATEGORIES]);
+  return rows;
+};
+
+/** Catégories caisse, pour les catégories imposées (rules.pickCategory). */
+const loadNxCategories = async () => {
+  const { rows } = await pool.query('SELECT id, name FROM nextore_categories');
   return rows;
 };
 
@@ -111,7 +120,7 @@ const missingProducts = async () => {
   return rows.filter((r) => r.nx_ids.length !== 1);
 };
 
-const syncMissing = async (since, stats, nxCatalog, report) => {
+const syncMissing = async (since, stats, categories, nxCatalog, report) => {
   const rows = await missingProducts();
   for (const r of rows) {
     const isNew = r.first_received && new Date(r.first_received) >= new Date(since);
@@ -122,7 +131,7 @@ const syncMissing = async (since, stats, nxCatalog, report) => {
     }
     if (!isNew) {
       if (Number(r.stock) > 0) {
-        const { categoryId } = rules.pickCategory(stats, r.cat, r.sub);
+        const { categoryId } = rules.pickCategory(stats, r.cat, r.sub, { name: r.name, categories });
         await upsertReview(r.id, 'absent', { candidates: rules.closest(r, nxCatalog), categoryId });
         report.reviews += 1;
       }
@@ -130,18 +139,18 @@ const syncMissing = async (since, stats, nxCatalog, report) => {
     }
     // Nouveau produit.
     if (!r.barcodes.length) {
-      await upsertReview(r.id, 'sans_ean', { categoryId: rules.pickCategory(stats, r.cat, r.sub).categoryId });
+      await upsertReview(r.id, 'sans_ean', { categoryId: rules.pickCategory(stats, r.cat, r.sub, { name: r.name, categories }).categoryId });
       report.reviews += 1;
       continue;
     }
     const near = rules.closest(r, nxCatalog);
     // Doublon : une fiche caisse au nom identique (mêmes mots, hors marque).
     if (near.some((c) => c.same)) {
-      await upsertReview(r.id, 'doublon', { candidates: near, categoryId: rules.pickCategory(stats, r.cat, r.sub).categoryId });
+      await upsertReview(r.id, 'doublon', { candidates: near, categoryId: rules.pickCategory(stats, r.cat, r.sub, { name: r.name, categories }).categoryId });
       report.reviews += 1;
       continue;
     }
-    const cat = rules.pickCategory(stats, r.cat, r.sub);
+    const cat = rules.pickCategory(stats, r.cat, r.sub, { name: r.name, categories });
     // Résistances : jamais créées seules (pack sur le site, unité en boutique).
     if (!cat.sure || rules.isResistance(r.name, cat.categoryName)) {
       await upsertReview(r.id, 'categorie', { candidates: near, categoryId: cat.categoryId });
@@ -301,8 +310,8 @@ const run = async ({ dryRun = false, since = null } = {}) => {
     );
     const start = since || cfg?.config_value;
     if (!start) return { ...report, disabled: true };
-    const [stats, nxCatalog] = await Promise.all([categoryStats(), loadNxCatalog()]);
-    await syncMissing(start, stats, nxCatalog, report);
+    const [stats, categories, nxCatalog] = await Promise.all([categoryStats(), loadNxCategories(), loadNxCatalog()]);
+    await syncMissing(start, stats, categories, nxCatalog, report);
     await syncPairs(report);
     return report;
   } finally {

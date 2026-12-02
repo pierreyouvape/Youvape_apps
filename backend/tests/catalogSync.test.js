@@ -5,7 +5,7 @@
 
 const assert = require('assert');
 const {
-  normalize, similarity, closest, isSameName, isResistance, pickBrand, DOUBLON_SCORE, pickCategory, pickSubcategory, refineCategoryName, cartridgeKind, priceDecision, priceGapPct,
+  normalize, similarity, closest, isSameName, isResistance, pickBrand, DOUBLON_SCORE, pickCategory, isTempNxCategory, pickSubcategory, refineCategoryName, cartridgeKind, priceDecision, priceGapPct,
 } = require('../src/services/catalogSyncRules');
 
 // ── Normalisation ───────────────────────────────────────────────────────────
@@ -65,6 +65,23 @@ assert.strictEqual(pickCategory(stats, 'Kits', 'Kits Format Box').sure, false, '
 assert.strictEqual(pickCategory(stats, 'Kits', 'Kits Format Box').categoryId, '18', 'mais proposée');
 assert.strictEqual(pickCategory(stats, 'Accessoires', 'Chargeurs').sure, false, '6 paires : trop peu');
 assert.strictEqual(pickCategory(stats, 'Inconnue', null).categoryId, null);
+
+// Catégories temporaires jamais apprises (02/12/2026 : 45 pods en « Black Friday »).
+assert.ok(isTempNxCategory('Black Friday') && isTempNxCategory(' kit kiwi ') && isTempNxCategory('Zzzzzzzzzzzz'));
+assert.ok(!isTempNxCategory('POD') && !isTempNxCategory('KIT INTEGRE') && !isTempNxCategory(null));
+
+// Pods : POD imposé sauf « Kit … » (Pod Vast 10ml restait en « Catégorie à choisir », 02/12/2026).
+const nxCats = [{ id: '19', name: 'POD' }, { id: '16', name: 'KIT INTEGRE' }, { id: '29', name: 'Black Friday' }];
+const podStats = [{ cat: 'Kits de cigarette électronique', sub: 'Pod cigarette électronique', nx_category_id: '19', n: 455, tot: 519 }];
+const pod = (name) => pickCategory(podStats, 'Kits de cigarette électronique', 'Pod cigarette électronique', { name, categories: nxCats });
+assert.deepStrictEqual(pod('Pod Vast 10ml - Blush Pink'), { categoryId: '19', categoryName: 'POD', sure: true, forced: true });
+assert.strictEqual(pod('Vaporesso Xros 5 Mini - Black').sure, true, 'nom sans « Kit » : POD');
+assert.strictEqual(pod('Kit Pod Drag S3 - Blue').sure, false, '« Kit Pod » : à vérifier (KIT INTEGRE chez l\'équipe)');
+assert.strictEqual(pod('Kit Pod Drag S3 - Blue').categoryId, '19', 'mais POD proposé');
+assert.strictEqual(pickCategory(podStats, 'Kits de cigarette électronique', 'Pod cigarette électronique').sure, false,
+  'sans nom ni catégories : apprentissage seul');
+assert.strictEqual(pickCategory(podStats, 'Kits de cigarette électronique', 'Pod cigarette électronique', { name: 'Pod X', categories: [] }).sure,
+  false, 'catégorie POD introuvable dans Nextore : rien d\'imposé');
 
 // ── Résistances laissées de côté ────────────────────────────────────────────
 assert.ok(isResistance('Pack 5 Résistances M Series Coils - 0.15 Ω', 'RESISTANCES'));
