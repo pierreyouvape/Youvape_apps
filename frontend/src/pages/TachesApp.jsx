@@ -230,10 +230,12 @@ export default function TachesApp() {
   const replaceTask = (t) => setTasks((list) => (list ? list.map((x) => (x.id === t.id ? { ...x, ...t } : x)) : list));
   const goBoard = (bid) => {
     setBoardId(String(bid));
-    setF(EMPTY_FILTERS);
     // Retour sur un tableau : son dernier onglet (Kanban, Anthony…), pas toujours « Tableau principal ».
-    const last = localStorage.getItem(`${TAB_KEY}.${bid}`);
-    navigate(`/taches/${last && boardTabs.some((t) => t.key === last) ? last : 'tableau'}`);
+    const last = boardTabs.find((t) => t.key === localStorage.getItem(`${TAB_KEY}.${bid}`));
+    // Onglet d'une personne : « à faire maintenant » coché ici, l'effet du haut ne repasse pas
+    // quand on était déjà sur la même personne dans l'autre tableau.
+    setF(last?.person ? { ...EMPTY_FILTERS, openOnly: true } : EMPTY_FILTERS);
+    navigate(`/taches/${last ? last.key : 'tableau'}`);
   };
   const currentFilters = () => ({ ...f, board_id: boardId === 'all' ? null : Number(boardId), person: f.person || forcedPerson || null });
   const saveAsView = () => setViewModal({ view: null });
