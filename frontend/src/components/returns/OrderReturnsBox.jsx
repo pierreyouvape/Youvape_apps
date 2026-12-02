@@ -77,7 +77,7 @@ export default function OrderReturnsBox({ wpOrderId, ticketId, concernedProducts
           >
             <strong style={{ color: RETURNS_COLOR }}>Retour n°{r.id}</strong>
             <span>{REASONS[r.reason]}</span>
-            <StatusChip status={r.status} reason={r.reason} />
+            <StatusChip status={r.status} reason={r.reason} returnRequired={r.return_required} />
             <span style={{ marginLeft: 'auto', color: C.greyT }}>{formatDateUTC(r.created_at, { time: false })}</span>
           </a>
           {/* Dans un ticket : l'étiquette retour se crée et se joint à la réponse d'ici. */}

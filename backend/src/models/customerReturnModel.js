@@ -763,7 +763,9 @@ const validate = async (id, destinations, user) => {
   if (sum('noRestock')) parts.push(`${sum('noRestock')} non remis en stock`);
   const reopenedFrom = await reopenClosedTicket(r.ticket_id);
   await noteTicket(r.ticket_id, user, [
-    `<strong>Retour n°${id} ${r.return_required ? 'reçu' : 'validé'}</strong>${parts.length ? ` — ${parts.join(', ')}` : ''}`,
+    r.return_required
+      ? `<strong>Retour n°${id} reçu</strong>${parts.length ? ` — ${parts.join(', ')}` : ''}`
+      : `<strong>Retour n°${id} clos sans retour du produit</strong> — le client le garde`,
     ...plan.filter(p => p.supplier).map(p => `SAV : ${p.supplier} × ${escapeHtml(p.line.name)} — ${escapeHtml(p.d.problem)}`),
     ...(reopenedFrom ? ['Ticket rouvert : il était résolu.'] : []),
   ]);

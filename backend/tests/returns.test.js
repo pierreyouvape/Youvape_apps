@@ -78,6 +78,7 @@ throws(() => checkDestination(line, { restock: 2 }, true), /3 pièce\(s\) à ré
 throws(() => checkDestination(line, { supplier: 3, problem: 'x' }, true), /choisir le fournisseur/);
 throws(() => checkDestination(line, { supplier: 3, supplierId: 4, purchaseOrderId: 9, problem: '  ' }, true), /décrire le problème/);
 throws(() => checkDestination(line, { restock: 3 }, false), /pas de retour exigé/);
+throws(() => checkDestination(line, { supplier: 3, supplierId: 4, purchaseOrderId: 9, problem: 'x' }, false), /garde le produit/);
 throws(() => checkDestination({ ...line, sku: null }, { restock: 3 }, true), /sans SKU/);
 assert.deepStrictEqual(checkDestination(line, { noRestock: 3 }, false), { restock: 0, supplier: 0, noRestock: 3 },
   'sans retour exigé : le client garde le produit');

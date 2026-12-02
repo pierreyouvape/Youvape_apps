@@ -205,7 +205,7 @@ function ListView({ navigate }) {
                     <td style={td}>{REASONS[r.reason]}{!r.return_required && <div style={{ fontSize: 12, color: C.greyT }}>sans retour produit</div>}</td>
                     <td style={{ ...td, textAlign: 'right' }}>{r.pieces}</td>
                     <td style={td}>{r.outcome ? OUTCOMES[r.outcome] : '—'}{r.treated_at && <span style={{ color: C.green }}> ✓</span>}</td>
-                    <td style={td}><StatusChip status={r.status} reason={r.reason} /></td>
+                    <td style={td}><StatusChip status={r.status} reason={r.reason} returnRequired={r.return_required} /></td>
                   </tr>
                 );
               })}
@@ -299,11 +299,10 @@ function ValidationForm({ ret, onDone, setMessage }) {
   return (
     <div style={panel}>
       <div style={{ fontSize: 16, fontWeight: 800, color: C.dark, marginBottom: 4 }}>
-        {ret.return_required ? 'Valider la réception' : 'Valider le constat'}
+        Valider la réception
       </div>
       <div style={{ fontSize: 13, color: C.greyT, marginBottom: 14 }}>
         Chaque pièce reçoit une destination.
-        {!ret.return_required && ' Sans retour du produit, rien ne peut être remis en stock.'}
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -358,7 +357,49 @@ function ValidationForm({ ret, onDone, setMessage }) {
       {error && <div style={{ color: C.red, fontWeight: 600, fontSize: 13.5, marginTop: 10 }}>{error}</div>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
         <button type="button" onClick={submit} disabled={saving} style={btn('primary', saving)}>
-          {saving ? 'Validation…' : ret.return_required ? 'Valider la réception' : 'Valider'}
+          {saving ? 'Validation…' : 'Valider la réception'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Le client garde le produit : rien ne revient, donc rien à répartir. Toutes
+ * les pièces passent en « non remis en stock » — jamais en SAV fournisseur,
+ * on n'a pas la pièce à lui renvoyer.
+ */
+function KeepProductForm({ ret, onDone, setMessage }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const lines = ret.lines.filter(l => !l.is_bundle);
+
+  const submit = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const { data } = await axios.post(`${RETURNS_API}/${ret.id}/validate`, {
+        destinations: lines.map(l => ({ lineId: l.id, restock: 0, supplier: 0, noRestock: l.qty })),
+      });
+      setMessage({ kind: 'ok', text: 'Retour clos : le client garde le produit.' });
+      onDone(data);
+    } catch (e) {
+      setError(errorText(e));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={panel}>
+      <div style={{ fontSize: 16, fontWeight: 800, color: C.dark, marginBottom: 4 }}>Le client garde le produit</div>
+      <div style={{ fontSize: 13, color: C.greyT, marginBottom: 14 }}>
+        Aucun colis n’est attendu. Rien n’est remis en stock et rien n’est ajouté au SAV fournisseur.
+        L’issue client (renvoi, points, remboursement) se fait à côté, avant ou après.
+      </div>
+      {error && <div style={{ color: C.red, fontWeight: 600, fontSize: 13.5, marginBottom: 10 }}>{error}</div>}
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <button type="button" onClick={submit} disabled={saving} style={btn('primary', saving)}>
+          {saving ? 'Enregistrement…' : 'Clore sans retour du produit'}
         </button>
       </div>
     </div>
@@ -984,7 +1025,7 @@ function DetailView({ id, navigate, canWrite }) {
       <div style={panel}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
           <h2 style={{ margin: 0, fontSize: 22, fontWeight: 900, color: C.dark }}>Retour n°{ret.id}</h2>
-          <StatusChip status={ret.status} reason={ret.reason} />
+          <StatusChip status={ret.status} reason={ret.reason} returnRequired={ret.return_required} />
           {lost
             ? <Chip color={C.white} bg={C.red}>COLIS PERDU</Chip>
             : <Chip color={RETURNS_COLOR} bg={RETURNS_COLOR_L}>{REASONS[ret.reason]}</Chip>}
@@ -1022,7 +1063,7 @@ function DetailView({ id, navigate, canWrite }) {
               ))}
             </Meta>
           )}
-          {ret.received_at && <Meta k={lost ? 'Déclaré perdu' : ret.return_required ? 'Reçu' : 'Validé'}>{ret.received_by_name}<div style={{ fontSize: 12, color: C.greyT }}>{formatDateUTC(ret.received_at)}</div></Meta>}
+          {ret.received_at && <Meta k={lost ? 'Déclaré perdu' : ret.return_required ? 'Reçu' : 'Clos sans retour'}>{ret.received_by_name}<div style={{ fontSize: 12, color: C.greyT }}>{formatDateUTC(ret.received_at)}</div></Meta>}
           {cancelled && <Meta k="Annulé">{ret.cancelled_by_name}<div style={{ fontSize: 12, color: C.greyT }}>{formatDateUTC(ret.cancelled_at)}</div></Meta>}
         </div>
         {ret.note && <div style={{ marginTop: 14, padding: '8px 12px', background: C.grey, borderRadius: 8, fontSize: 13.5 }}>{ret.note}</div>}
@@ -1042,7 +1083,12 @@ function DetailView({ id, navigate, canWrite }) {
       {canWrite && !cancelled && !ret.received_at
         // Clé = lignes et quantités : une modification du retour recrée les lignes
         // (nouveaux id) et la répartition repart de zéro, sinon l'écran plante.
-        ? <ValidationForm key={ret.lines.map(l => `${l.id}:${l.qty}`).join(',')} ret={ret} onDone={setRet} setMessage={setMessage} />
+        ? (ret.return_required
+          ? <ValidationForm key={ret.lines.map(l => `${l.id}:${l.qty}`).join(',')} ret={ret} onDone={setRet} setMessage={setMessage} />
+          : <>
+            <KeepProductForm ret={ret} onDone={setRet} setMessage={setMessage} />
+            <ReceivedLines ret={ret} canWrite={canWrite} onDone={setRet} setMessage={setMessage} />
+          </>)
         : <ReceivedLines ret={ret} canWrite={canWrite} onDone={setRet} setMessage={setMessage} />}
 
       {editing && (

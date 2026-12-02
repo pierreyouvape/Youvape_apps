@@ -132,7 +132,7 @@ const expandSelection = (lines, selection) => {
 /**
  * Contrôle la destination des pièces d'une ligne à la validation.
  * Toutes les pièces doivent en avoir une ; sans retour exigé, rien ne
- * revient : on ne peut rien remettre en stock.
+ * revient : ni remise en stock, ni SAV fournisseur (la pièce est chez le client).
  */
 const checkDestination = (line, d, returnRequired) => {
   const restock = Number(d?.restock) || 0;
@@ -147,6 +147,8 @@ const checkDestination = (line, d, returnRequired) => {
   }
   if (restock && !returnRequired) throw httpError(400, `« ${name} » : pas de retour exigé, rien à remettre en stock.`);
   if (restock && !line.sku) throw httpError(400, `« ${name} » : produit sans SKU, BMS ne le connaît pas.`);
+  // Le client garde la pièce : on n'a rien à renvoyer au fournisseur.
+  if (supplier && !returnRequired) throw httpError(400, `« ${name} » : le client garde le produit, rien à envoyer au SAV fournisseur.`);
   if (supplier && !d.supplierId) throw httpError(400, `« ${name} » : choisir le fournisseur.`);
   if (supplier && !d.purchaseOrderId) throw httpError(400, `« ${name} » : choisir la commande fournisseur.`);
   if (supplier && !String(d.problem || '').trim()) throw httpError(400, `« ${name} » : décrire le problème.`);

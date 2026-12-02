@@ -55,10 +55,16 @@ export const STATUS = {
   annule: { label: 'Annulé', color: C.greyT, bg: '#F3F4F6' },
 };
 
-/** Un colis perdu est « reçu » dès sa déclaration (constat validé d'office). */
-export const StatusChip = ({ status, reason }) => {
+/**
+ * Un colis perdu est « reçu » dès sa déclaration (constat validé d'office).
+ * Sans retour du produit, on n'attend aucun colis et rien n'est « reçu ».
+ */
+export const StatusChip = ({ status, reason, returnRequired = true }) => {
+  const noReturn = returnRequired === false && reason !== LOST_REASON;
   const s = reason === LOST_REASON && status === 'recu'
     ? { ...STATUS.recu, label: 'Perdu déclaré' }
+    : noReturn && status === 'attente' ? { ...STATUS.attente, label: 'À clore (produit gardé)' }
+    : noReturn && status === 'recu' ? { ...STATUS.recu, label: 'Clos, produit gardé' }
     : STATUS[status] || STATUS.attente;
   return <Chip color={s.color} bg={s.bg}>{s.label}</Chip>;
 };
