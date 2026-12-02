@@ -290,8 +290,9 @@ const runMails = async () => {
     rows => buildDiffMail(rows, APP_URL),
     rows => pool.query('UPDATE picking_shadow_diffs SET mailed_at = NOW() WHERE id = ANY($1::int[])', [rows.map(r => r.id)]));
 
+  const cut = await require('./bmsCut').isCut();
   const checks = await dailyMail('checks', today, checksToMail,
-    rows => buildCheckMail(rows, APP_URL, photoLabel),
+    rows => buildCheckMail(rows, APP_URL, photoLabel, { cut }),
     rows => pool.query(
       `INSERT INTO picking_shadow_checks (order_number, paid_at)
        SELECT * FROM unnest($1::text[], $2::timestamp[]) ON CONFLICT (order_number) DO NOTHING`,

@@ -44,7 +44,6 @@ const PERIODES = [
 const STATUTS = [
   { value: '', label: 'Tous les colis' },
   { value: 'incident', label: 'Avec incident' },
-  { value: 'bms_pending', label: 'BMS non confirmé' },
   { value: 'not_deposited', label: 'Pas encore déposé' },
   { value: 'cancelled', label: 'Annulées' },
   { value: 'bms', label: 'Emballés dans BMS' },
@@ -156,10 +155,6 @@ function Etats({ row, vide = null }) {
   if (row.lost_origin_order) {
     chips.push(<Chip key="r" color={C.violet} bg={C.violetL} title="Commande de renvoi d'un colis perdu">Renvoi perdu #{row.lost_origin_order}</Chip>);
   }
-  if (row.status === 'active' && row.bms_ship_status === 'pending') {
-    chips.push(<Chip key="b" color={C.amber} bg={C.amberL}
-      title={`${row.bms_attempts || 0} tentative(s). Dernière erreur : ${row.bms_last_error || 'aucune'}`}>BMS non confirmé</Chip>);
-  }
   if (row.status === 'active' && row.site_ship_status === 'error') {
     chips.push(<Chip key="site" color={C.red} bg={C.redL}
       title={`Suivi non écrit sur le site : ${row.site_ship_error || 'erreur inconnue'}`}>Site : erreur</Chip>);
@@ -219,19 +214,6 @@ function Parcours({ id, source, token, onClose, onChanged, reimprimer, reimpress
   }, [id, source, token]);
 
   useEffect(() => { setData(null); setConfirmAnnul(false); charger(); }, [charger]);
-
-  const confirmerBms = async () => {
-    setAction('bms');
-    try {
-      await axios.post(`${API_URL}/laposte/labels/${id}/confirm-bms`, {}, authHeaders(token));
-      await charger();
-      onChanged();
-    } catch (err) {
-      alert(erreurApi(err, 'Confirmation BMS impossible'));
-    } finally {
-      setAction(null);
-    }
-  };
 
   const renvoyerSite = async () => {
     setAction('site');
@@ -381,12 +363,6 @@ function Parcours({ id, source, token, onClose, onChanged, reimprimer, reimpress
                 {reimpression === l.id ? 'Téléchargement…' : `Réimprimer${l.has_cn23 ? ' (+ CN23)' : ''}`}
               </Btn>
               )}
-              {l.status === 'active' && l.bms_ship_status === 'pending' && (
-                <Btn variant="accent" onClick={confirmerBms} disabled={action === 'bms'}
-                  title="Rejouer la confirmation d'expédition dans BMS">
-                  {action === 'bms' ? '…' : 'Confirmer BMS'}
-                </Btn>
-              )}
               {l.status === 'active' && l.site_ship_status === 'error' && (
                 <Btn variant="accent" onClick={renvoyerSite} disabled={action === 'site'}
                   title="Renvoyer le suivi de ce colis à la commande du site (prochain passage, 5 min)">
@@ -423,11 +399,6 @@ function Parcours({ id, source, token, onClose, onChanged, reimprimer, reimpress
                   Annuler l'étiquette de la commande #{l.order_number} ? C'est définitif.
                 </div>
                 {/* Annuler l'étiquette ne défait pas l'expédition déjà enregistrée dans BMS. */}
-                {l.bms_ship_status === 'confirmed' && (
-                  <div style={{ fontWeight: 700, color: C.red, marginBottom: 8 }}>
-                    L'expédition est confirmée dans BMS : il faut aussi l'annuler à la main dans BMS.
-                  </div>
-                )}
                 <div style={{ display: 'flex', gap: 8 }}>
                   <Btn variant="ghost" small onClick={() => setConfirmAnnul(false)}>Non</Btn>
                   <Btn variant="danger" small onClick={annuler} disabled={action === 'cancel'}>
@@ -697,8 +668,6 @@ const ShipmentHistoryApp = () => {
               onClick={() => filtre(setStatus)('')} active={status === ''} />
             <Kpi label="Avec incident" value={totals?.incidents} color={C.red}
               onClick={() => filtre(setStatus)('incident')} active={status === 'incident'} />
-            <Kpi label="BMS non confirmé" value={totals?.bms_pending} color={C.amber}
-              onClick={() => filtre(setStatus)('bms_pending')} active={status === 'bms_pending'} />
             <Kpi label="Annulées" value={totals?.cancelled} color={C.red}
               onClick={() => filtre(setStatus)('cancelled')} active={status === 'cancelled'} />
             <Kpi label="Réclamés" value={totals?.claimed} color={C.amber}

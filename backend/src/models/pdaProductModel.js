@@ -258,9 +258,9 @@ const log = (entry) => pool.query(
  */
 const setLocation = async (productId, rawCode, user) => {
   const r = await loadProduct(productId);
-  if (!r.sku) throw httpError(400, 'Produit sans SKU : inconnu de BMS.');
+  if (!r.sku) throw httpError(400, 'Produit sans SKU : inconnu du stock.');
   const code = resolveLocation(await listLocations(), rawCode);
-  if (!code) throw httpError(400, `Emplacement inconnu de BMS : « ${String(rawCode || '').trim()} ».`);
+  if (!code) throw httpError(400, `Emplacement inconnu : « ${String(rawCode || '').trim()} ».`);
 
   const before = await readBmsStock(r.sku);
   // BMS coupé : l'emplacement ne vit plus que chez nous.
@@ -393,7 +393,7 @@ const findMovementId = async (created, bmsProductId, comments, qty) => {
 
 const createMovement = async (productId, { reason, direction, qty, comment }, user) => {
   const r = await loadProduct(productId);
-  if (!r.sku) throw httpError(400, 'Produit sans SKU : inconnu de BMS.');
+  if (!r.sku) throw httpError(400, 'Produit sans SKU : inconnu du stock.');
   const def = REASONS[reason];
   if (!def) throw httpError(400, 'Raison inconnue.');
   if (!def.directions.includes(direction)) throw httpError(400, `« ${def.label} » ne peut être qu'une sortie.`);

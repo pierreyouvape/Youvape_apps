@@ -164,8 +164,8 @@ const SupplierRefsTable = ({ supplier, headers, onChanged }) => {
                 {supplier.is_variable_parent && <div>{row.label}</div>}
                 {row.bmsPack > 1 && (
                   <div style={{ fontSize: '11px', color: '#9ca3af' }}
-                    title="Conditionnement imposé par l'association produit-fournisseur dans BMS : sert à convertir les quantités à l'envoi des commandes.">
-                    BMS : pack de {row.bmsPack}
+                    title="Conditionnement du lien produit-fournisseur.">
+                    Pack de {row.bmsPack}
                   </div>
                 )}
                 {!isAdding && (
@@ -245,8 +245,8 @@ const SupplierRefsTable = ({ supplier, headers, onChanged }) => {
           )}
           {rows[0].bmsPack > 1 && (
             <span style={{ fontSize: '11px', color: '#9ca3af' }}
-              title="Conditionnement imposé par l'association produit-fournisseur dans BMS : sert à convertir les quantités à l'envoi des commandes.">
-              BMS : pack de {rows[0].bmsPack}
+              title="Conditionnement du lien produit-fournisseur.">
+              Pack de {rows[0].bmsPack}
             </span>
           )}
         </div>

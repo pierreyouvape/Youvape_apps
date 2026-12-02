@@ -22,7 +22,7 @@ const OrderLink = ({ order, children }) => {
   return (
     <button
       type="button"
-      title="Copier la référence pour la chercher dans BMS"
+      title="Copier la référence"
       onClick={() => {
         navigator.clipboard.writeText(String(order.bms_reference || children));
         setCopie(true);
@@ -896,7 +896,7 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
         // comprendre pourquoi — alors qu'il ne reste qu'à corriger la ligne à la
         // main dans BMS.
         if (a.orderLine?.skipped) n[a.ref] = `tarif retenu, commande inchangée : ${a.orderLine.skipped}`;
-        else if (a.bmsLine?.skipped) n[a.ref] = `appliqué chez nous, BMS inchangé : ${a.bmsLine.skipped}`;
+        else if (a.bmsLine?.skipped) n[a.ref] = `appliqué, avec une réserve : ${a.bmsLine.skipped}`;
         else n[a.ref] = etatSucces;
       }
       for (const k of data.skipped || []) n[k.ref] = k.reason;
@@ -931,7 +931,7 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
     if (!(saisi > 0)) { window.alert('Saisis le tarif négocié.'); return; }
     if (!window.confirm(
       `Inscrire ${prix(saisi)} comme tarif négocié pour ${t.ref} `
-      + '(référence fournisseur, commande chez nous et dans BMS) ?\n\n'
+      + '(référence fournisseur et commande) ?\n\n'
       + `L'écart restant (facturé ${prix(t.realPrice)} − négocié ${prix(saisi)}) sera à réclamer.`,
     )) return;
     if (!confirmeSiRecue()) return;
@@ -1007,7 +1007,7 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
       {/* Le FIFO lit le prix de la COMMANDE, jamais celui de la facture : sans
           ce geste, la marchandise entre en stock au prix qu'on croyait payer. */}
       <span style={{ fontSize: 12, color: C.greyT, flex: '1 1 320px', minWidth: 260 }}>
-        <strong>Tarif négocié</strong> : quand c'est le tarif BMS qui est faux, saisis le prix convenu ;
+        <strong>Tarif négocié</strong> : quand c'est le tarif de la commande qui est faux, saisis le prix convenu ;
         il est inscrit à sa place et seul l'écart facturé − négocié reste à réclamer.{' '}
         Appliquer écrit le <strong>prix réel payé</strong> dans notre référentiel — il fera autorité
         à l'import de la prochaine commande, même s'il est plus élevé, le cas d'une promotion
@@ -1078,7 +1078,7 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
               <th style={th}>Produit</th>
               <th style={th}>Motif</th>
               <th style={{ ...th, textAlign: 'right' }}>Qté cmd / fact</th>
-              <th style={{ ...th, textAlign: 'right' }}>Tarif BMS</th>
+              <th style={{ ...th, textAlign: 'right' }}>Tarif commandé</th>
               <th style={{ ...th, textAlign: 'right' }}>Tarif réel payé</th>
               <th style={{ ...th, textAlign: 'right' }}>Écart unitaire</th>
               <th style={{ ...th, textAlign: 'right' }}>Écart total</th>
@@ -1171,7 +1171,7 @@ function OrderPicker({ supplierId, busy, onPick }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') chercher(q); }}
-          placeholder="Référence, n° BMS, ou lien BMS collé"
+          placeholder="Référence ou n° de commande"
           style={{ ...inputStyle, minWidth: 320, flex: 1 }}
         />
         <Btn onClick={() => chercher(q)} variant="secondary" small disabled={loading}>Chercher</Btn>
@@ -1197,7 +1197,7 @@ function OrderPicker({ supplierId, busy, onPick }) {
             }}
           >
             <span style={{ fontWeight: 600 }}>{o.bms_reference || o.order_number}</span>
-            <span style={{ color: C.greyT, fontSize: 12 }}>BMS {o.bms_po_id}</span>
+            {o.bms_po_id && <span style={{ color: C.greyT, fontSize: 12 }}>n° {o.bms_po_id}</span>}
             <span style={{ color: C.greyT, fontSize: 12 }}>{date(o.order_date)}</span>
             <span style={{ fontWeight: 600 }}>{eur(o.total_amount)}</span>
           </button>
@@ -2407,7 +2407,7 @@ function ReceptionState({ orders, factureesNonRecues = 0 }) {
         }) : (
           <div style={{ fontSize: 12.5, color: C.greyM, marginTop: 4 }}>
             Aucun comptage dans l'app Réception
-            {recu > 0 ? " : la marchandise a été reçue directement dans BMS." : '.'}
+            {recu > 0 ? " : la marchandise a été reçue sans passer par l'app." : '.'}
           </div>
         )}
       </div>
@@ -2467,7 +2467,7 @@ function DocumentPanel({ detail, mobile, onClose, onStatus, onDelete, onSettle, 
   const appliquerTarifs = async () => {
     if (!window.confirm(
       `Inscrire le tarif facturé sur ${tarifs.length} ligne${tarifs.length > 1 ? 's' : ''} `
-      + '(chez nous, sur la commande et dans BMS) ?\n\n'
+      + '(référentiel et commande) ?\n\n'
       + 'Si la commande est déjà réceptionnée, la valeur du stock et le coût de revient '
       + 'des pièces déjà vendues seront corrigés à partir de la réception.',
     )) return;
@@ -2477,7 +2477,7 @@ function DocumentPanel({ detail, mobile, onClose, onStatus, onDelete, onSettle, 
       const refus = [
         ...(data.skipped || []).map((k) => `${k.ref} : ${k.reason}`),
         ...(data.applied || []).filter((x) => x.orderLine?.skipped || x.bmsLine?.skipped)
-          .map((x) => `${x.ref} : ${x.orderLine?.skipped || `BMS inchangé (${x.bmsLine.skipped})`}`),
+          .map((x) => `${x.ref} : ${x.orderLine?.skipped || `réserve : ${x.bmsLine.skipped}`}`),
       ];
       if (refus.length) window.alert(`Pas entièrement appliqué :\n${refus.join('\n')}`);
       if (onChanged) await onChanged();
@@ -2544,7 +2544,7 @@ function DocumentPanel({ detail, mobile, onClose, onStatus, onDelete, onSettle, 
             {ecartTarif > 0 ? ' à notre charge' : ' en notre faveur'}.
             <div style={{ marginTop: 4, color: C.greyT }}>
               Alerte seulement, rien n'est bloqué : le document peut être contrôlé et réglé. Le détail ligne
-              à ligne est plus bas{ecartTarif > 0 ? ', avec le tarif à réclamer ou à aligner dans BMS' : ''}.
+              à ligne est plus bas{ecartTarif > 0 ? ', avec le tarif à réclamer ou à corriger' : ''}.
             </div>
             {onChanged && (
               <div style={{ marginTop: 8 }}>
@@ -2792,7 +2792,7 @@ const lignesTarifables = (detail) => (detail.lines || []).filter((l) => (l.kind 
 const refusDe = (data) => [
   ...(data.skipped || []).map((k) => `${k.ref} : ${k.reason}`),
   ...(data.applied || []).filter((x) => x.orderLine?.skipped || x.bmsLine?.skipped)
-    .map((x) => `${x.ref} : ${x.orderLine?.skipped || `BMS inchangé (${x.bmsLine.skipped})`}`),
+    .map((x) => `${x.ref} : ${x.orderLine?.skipped || `réserve : ${x.bmsLine.skipped}`}`),
 ];
 
 /**
@@ -2824,7 +2824,7 @@ function CorrectionTarifsBms({ detail, onChanged }) {
     }
     if (!window.confirm(
       `Inscrire le tarif convenu sur ${prices.length} ligne${prices.length > 1 ? 's' : ''} `
-      + '(référence fournisseur, commande chez nous et dans BMS) ?\n\n'
+      + '(référence fournisseur et commande) ?\n\n'
       + prices.map((p) => `${p.ref} → ${eur(p.price)}`).join('\n')
       + "\n\nL'écart restant (facturé − convenu) deviendra la somme à réclamer. "
       + 'Si la commande est déjà réceptionnée, la valeur du stock et le coût de revient '
@@ -2845,12 +2845,12 @@ function CorrectionTarifsBms({ detail, onChanged }) {
   return (
     <div style={{ background: C.white, border: `1px solid ${C.greyB}`, borderRadius: 10, padding: 12, marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: C.greyT }}>TARIF BMS ERRONÉ</div>
-        {!rows && <Btn small variant="ghost" onClick={ouvrir}>Corriger le tarif BMS</Btn>}
+        <div style={{ fontSize: 12, fontWeight: 700, color: C.greyT }}>TARIF DE LA COMMANDE ERRONÉ</div>
+        {!rows && <Btn small variant="ghost" onClick={ouvrir}>Corriger le tarif de la commande</Btn>}
       </div>
       {!rows && (
         <div style={{ fontSize: 12, color: C.greyM, marginTop: 6 }}>
-          Le prix de la commande BMS n'est pas le tarif négocié ? Saisis le bon : l'écart sera recalculé
+          Le prix de la commande n'est pas le tarif négocié ? Saisis le bon : l'écart sera recalculé
           contre lui, et c'est lui qui sera réclamé.
         </div>
       )}
@@ -2858,7 +2858,7 @@ function CorrectionTarifsBms({ detail, onChanged }) {
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontSize: 12.5, color: C.greyT }}>
             Le tarif convenu avec le fournisseur, à la pièce comme la colonne « Tarif commandé ». Il remplace le prix
-            de la commande <strong>{detail.orders[0].bms_reference}</strong> chez nous et dans BMS, et sert aux
+            de la commande <strong>{detail.orders[0].bms_reference}</strong>, et sert aux
             prochaines commandes.
           </div>
           <GrilleTarifs lignes={lignes} rows={rows} onChange={setRows} titrePrix="Tarif convenu" />
@@ -2913,7 +2913,7 @@ function VoucherSection({ detail, onChanged }) {
     }
     if (!window.confirm(
       `Inscrire le bon tarif sur ${prices.length} ligne${prices.length > 1 ? 's' : ''} `
-      + '(référence fournisseur, commande chez nous et dans BMS) ?\n\n'
+      + '(référence fournisseur et commande) ?\n\n'
       + prices.map((p) => `${p.ref} → ${eur(p.price)}`).join('\n')
       + '\n\nSi la commande est déjà réceptionnée, la valeur du stock et le coût de revient '
       + 'des pièces déjà vendues seront corrigés à partir de la réception.',
@@ -3019,7 +3019,7 @@ function VoucherSection({ detail, onChanged }) {
         <div style={{ marginTop: 10, padding: 12, background: C.grey, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontSize: 12.5, color: C.greyT }}>
             Le tarif que le fournisseur reconnaît, tel qu'il aurait dû être facturé. Il remplace le prix de la commande
-            {' '}<strong>{detail.orders[0].bms_reference}</strong> chez nous et dans BMS, et sert aux prochaines commandes.
+            {' '}<strong>{detail.orders[0].bms_reference}</strong>, et sert aux prochaines commandes.
             Le bon s'étend aux lignes corrigées.
           </div>
           <GrilleTarifs lignes={lignesProduit} rows={prix.rows} titrePrix="Bon tarif"

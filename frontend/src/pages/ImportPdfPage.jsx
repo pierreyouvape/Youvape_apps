@@ -528,14 +528,14 @@ const ImportPdfPage = () => {
   // l'API (skip_missing, ignore_total_mismatch) ; un nouveau refus relance le dialogue.
   const resolveBmsRefusal = async (orderId, orderNum, refusal, flags = {}) => {
     if (!refusal.can_send_anyway) {
-      alert(`Commande ${orderNum} créée, mais NON envoyée à BMS :\n\n${refusal.message}`);
+      alert(`Commande ${orderNum} créée, mais NON validée :\n\n${refusal.message}`);
       return false;
     }
     const label = refusal.code === 'BMS_MISSING_PRODUCTS'
       ? `sans ${(refusal.missing_skus || []).length > 1 ? 'ces produits' : 'ce produit'}`
       : 'en l\'état';
-    if (!confirm(`Commande ${orderNum} créée, mais NON envoyée à BMS.\n\n${refusal.message}\n\nEnvoyer quand même la commande à BMS ${label} ?`)) {
-      alert(`Commande ${orderNum} conservée, non envoyée à BMS. Vous pourrez l'envoyer depuis l'onglet Commandes.`);
+    if (!confirm(`Commande ${orderNum} créée, mais NON validée.\n\n${refusal.message}\n\nValider quand même la commande ${label} ?`)) {
+      alert(`Commande ${orderNum} conservée, non validée. Vous pourrez la valider depuis l'onglet Commandes.`);
       return false;
     }
     try {
@@ -546,10 +546,9 @@ const ImportPdfPage = () => {
       );
       const skipped = sent.data.skipped_items || [];
       alert(skipped.length
-        ? `Commande ${orderNum} envoyée à BMS sans ${skipped.length} produit(s) :\n` +
-          skipped.map(p => `  • ${p.name} (${p.sku})`).join('\n') +
-          `\n\nCes produits ne sont PAS dans le bon de commande BMS (une note a été ajoutée à la commande) : créez-les dans BMS puis ajoutez-les au bon de commande.`
-        : `Commande ${orderNum} envoyée à BMS.`);
+        ? `Commande ${orderNum} validée sans ${skipped.length} produit(s) :\n` +
+          skipped.map(p => `  • ${p.name} (${p.sku})`).join('\n')
+        : `Commande ${orderNum} validée.`);
       return true;
     } catch (e) {
       const data = e.response?.data;
@@ -563,7 +562,7 @@ const ImportPdfPage = () => {
           can_send_anyway: data.can_send_anyway
         }, { ...flags, ...refusal.retry_flags });
       }
-      alert(data?.error || 'Erreur lors de l\'envoi à BMS');
+      alert(data?.error || 'Erreur lors de la validation de la commande');
       return false;
     }
   };
@@ -615,8 +614,8 @@ const ImportPdfPage = () => {
         await resolveBmsRefusal(created.id, orderNum, response.data.bms_error);
       } else {
         const skipped = response.data.skipped_items || [];
-        alert(`Commande ${orderNum} créée avec ${matchedItems.length} article(s)${sendToBms ? ' et envoyée à BMS' : ''}` +
-              (skipped.length ? `\n\n${skipped.length} produit(s) absent(s) de BMS non envoyé(s) : ` +
+        alert(`Commande ${orderNum} créée avec ${matchedItems.length} article(s)${sendToBms ? ' et validée' : ''}` +
+              (skipped.length ? `\n\n${skipped.length} produit(s) non repris : ` +
                                 skipped.map(p => p.sku).join(', ') : ''));
       }
       navigate('/purchases/commandes');
@@ -633,7 +632,7 @@ const ImportPdfPage = () => {
     const num = existingOrder.order_number;
     if (!confirm(
       `Ajouter ${itemsToAdd.length} produit${itemsToAdd.length > 1 ? 's' : ''} à la commande ${num}` +
-      `${existingOrder.bms_po_id ? ' (et à son bon BMS)' : ''} ?\n\n` +
+      ` ?\n\n` +
       itemsToAdd.map(i => `  • ${i.product_name} × ${i.qty_ordered}`).join('\n')
     )) return;
     setCreating(true);
@@ -654,8 +653,7 @@ const ImportPdfPage = () => {
       }, { headers: { Authorization: `Bearer ${token}` } });
       const { added = [], failed = [], already_present = [] } = response.data.data || {};
       let msg = added.length
-        ? `${added.length} produit${added.length > 1 ? 's' : ''} ajouté${added.length > 1 ? 's' : ''} à la commande ${num}` +
-          `${existingOrder.bms_po_id ? ' et à son bon BMS' : ''}.`
+        ? `${added.length} produit${added.length > 1 ? 's' : ''} ajouté${added.length > 1 ? 's' : ''} à la commande ${num}.`
         : `Aucun produit ajouté à la commande ${num}.`;
       if (already_present.length) msg += `\n\n${already_present.length} déjà présent(s), ignoré(s).`;
       if (failed.length) {
@@ -970,12 +968,10 @@ const ImportPdfPage = () => {
                   {existingOrder && (
                     <div style={{ marginTop: 14, padding: '12px 14px', background: '#EEF2FF', borderRadius: 8, border: '1px solid #C7D2FE', fontSize: 13, color: '#3730A3', lineHeight: 1.5 }}>
                       <strong>Complément de la commande {existingOrder.order_number}</strong>
-                      {' '}({existingOrder.total_items} produit{existingOrder.total_items > 1 ? 's' : ''} déjà dedans
-                      {existingOrder.bms_po_id ? `, bon BMS n° ${existingOrder.bms_po_id}` : ', pas encore dans BMS'}).
+                      {' '}({existingOrder.total_items} produit{existingOrder.total_items > 1 ? 's' : ''} déjà dedans).
                       <br />
                       Les lignes grisées y sont déjà et ne seront pas renvoyées. Seules les lignes liées
-                      à un produit absent de la commande y seront ajoutées
-                      {existingOrder.bms_po_id ? ', dans notre commande comme dans le bon BMS' : ''}.
+                      à un produit absent de la commande y seront ajoutées.
                       <br />
                       Surplus livré puis facturé à part ? Cochez « ajouter en supplément » : la quantité
                       du document s'ajoute à la ligne de la commande, et la différence reste à réceptionner.
@@ -1038,7 +1034,7 @@ const ImportPdfPage = () => {
                       (total <strong>{mismatchedTotal > 0 ? '+' : ''}{fmt(mismatchedTotal)} €</strong>) —
                       surlignée{mismatchedCount > 1 ? 's' : ''} en rouge ci-dessous.
                       Vérifiez la <strong>quantité</strong> (pack offre, conditionnement).
-                      Les écarts de prix, eux, sont normaux : le tarif définitif vient de BMS.
+                      Les écarts de prix, eux, sont normaux : le tarif définitif vient de la facture.
                     </span>
                     <button
                       onClick={alignAllOnInvoice}
@@ -1403,7 +1399,7 @@ const ImportPdfPage = () => {
                           opacity: creating || matchedItems.length === 0 ? 0.7 : 1,
                         }}
                       >
-                        {creating ? 'Création…' : 'Créer + Envoyer BMS'}
+                        {creating ? 'Création…' : 'Créer et valider'}
                       </button>
                     </div>
                     )}

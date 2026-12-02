@@ -506,7 +506,7 @@ function DetailView({ token, id, canWrite, setMessage }) {
                                     Réessayer
                                   </button>
                                   <button style={small} disabled={busy}
-                                    onClick={() => window.confirm('Déclarer cette sortie faite à la main (dans BMS ou la caisse) ?')
+                                    onClick={() => window.confirm('Déclarer cette sortie faite à la main (sur le site ou dans la caisse) ?')
                                       && act(() => axios.post(`${API_URL}/transferts/${t.id}/items/${i.id}/resolve`, { action: 'done' }, authHeaders(token)))}>
                                     Faite à la main
                                   </button>

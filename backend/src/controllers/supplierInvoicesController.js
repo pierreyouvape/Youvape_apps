@@ -612,7 +612,7 @@ async function applyDocumentTariffs(req, res) {
       .map((l) => cle(l.ref)));
     const tarifs = (analysis.tariffs || []).filter((t) => enEcart.has(cle(t.ref)));
     if (tarifs.length === 0) {
-      return res.status(422).json({ error: 'Aucun tarif à appliquer : BMS est peut-être déjà à jour, essaie « Re-contrôler »' });
+      return res.status(422).json({ error: 'Aucun tarif à appliquer : il est peut-être déjà à jour, essaie « Re-contrôler »' });
     }
 
     const result = await supplierDocumentModel.applyTariffs(
@@ -750,7 +750,7 @@ async function inscrireTarifsSaisis(document, orderId, prices) {
     if (!l || l.expectedUnitPrice == null) {
       refuses.push({ ref: d.ref, reason: 'ligne absente de la commande' });
     } else if (l.unitMismatch) {
-      refuses.push({ ref: d.ref, reason: 'facturé dans une autre unité que la commande : à corriger dans BMS' });
+      refuses.push({ ref: d.ref, reason: 'facturé dans une autre unité que la commande : à corriger sur la commande' });
     } else {
       tarifs.push({ ref: l.ref, realPrice: Math.round(d.price * 10000) / 10000, packQty: l.orderPackQty || 1 });
     }

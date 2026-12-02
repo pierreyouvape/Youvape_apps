@@ -410,22 +410,6 @@ const ProductDetail = () => {
     } catch (err) {}
   };
 
-  const handleFetchVarBms = async (varWpId) => {
-    try {
-      const res = await axios.post(`${API_URL}/products/${varWpId}/barcodes/fetch-bms`, {}, { headers });
-      if (res.data.data) {
-        setVariationsBarcodes(prev => prev.map(v =>
-          v.wp_product_id === varWpId ? { ...v, barcodes: [...v.barcodes, res.data.data] } : v
-        ));
-        alert(res.data.message);
-      } else {
-        alert(res.data.message || 'Aucun code-barre trouve dans BMS');
-      }
-    } catch (err) {
-      alert('Erreur lors de la recuperation BMS');
-    }
-  };
-
   // Suppliers handlers
   const handleToggleExpand = (supplierId) => {
     if (expandedSupplier === supplierId) { setExpandedSupplier(null); return; }
@@ -439,7 +423,7 @@ const ProductDetail = () => {
   };
 
   const handleRemoveSupplier = async (supplierId, supplierName) => {
-    if (!confirm(`Retirer ${supplierName} de ce produit ?\n\nLe fournisseur est retire de TOUTES les declinaisons, et la synchro BMS ne le recreera pas.`)) return;
+    if (!confirm(`Retirer ${supplierName} de ce produit ?\n\nLe fournisseur est retire de TOUTES les declinaisons.`)) return;
     try {
       await axios.delete(`${API_URL}/purchases/suppliers/${supplierId}/products/${id}`, { headers });
       setSuppliers(prev => prev.filter(s => s.id !== supplierId));
@@ -669,10 +653,10 @@ const ProductDetail = () => {
               </div>
               <div>
                 <div style={{ fontSize: '12px', color: '#666', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  Emplacement BMS
+                  Emplacement
                   <button
                     onClick={() => fetchBmsLocations(true)}
-                    title="Rafraichir depuis BMS"
+                    title="Rafraichir"
                     style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#135E84', fontSize: '12px', padding: 0, lineHeight: 1 }}
                   >
                     &#8635;
@@ -1183,10 +1167,6 @@ const ProductDetail = () => {
                           <span style={{ fontWeight: '600', fontSize: '14px', color: '#111827' }}>{v.post_title}</span>
                           <span style={{ marginLeft: '10px', fontSize: '12px', color: '#6b7280', fontFamily: 'monospace' }}>{v.sku}</span>
                         </div>
-                        <button
-                          onClick={() => handleFetchVarBms(v.wp_product_id)}
-                          style={{ padding: '4px 10px', backgroundColor: '#f59e0b', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '11px', cursor: 'pointer', fontWeight: '600' }}
-                        >BMS</button>
                       </div>
                       <div style={{ display: 'flex', gap: '30px', flexWrap: 'wrap' }}>
                         {/* Unit */}
@@ -1232,26 +1212,6 @@ const ProductDetail = () => {
             ) : (
               /* === SIMPLE: existing barcode layout === */
               <div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
-                  <button
-                    onClick={async () => {
-                      try {
-                        const res = await axios.post(`${API_URL}/products/${id}/barcodes/fetch-bms`, {}, { headers });
-                        if (res.data.data) {
-                          setBarcodes(prev => [...prev, res.data.data]);
-                          alert(res.data.message);
-                        } else {
-                          alert(res.data.message || 'Aucun code-barre trouve dans BMS');
-                        }
-                      } catch (err) {
-                        alert('Erreur lors de la recuperation BMS');
-                      }
-                    }}
-                    style={{ padding: '6px 14px', backgroundColor: '#f59e0b', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '12px', cursor: 'pointer', fontWeight: '600' }}
-                  >
-                    Recuperer code-barre BMS
-                  </button>
-                </div>
                 <div style={{ display: 'flex', gap: '40px', flexWrap: 'wrap' }}>
                   <div style={{ flex: 1, minWidth: '250px' }}>
                     <h4 style={{ margin: '0 0 10px', fontSize: '14px', color: '#374151' }}>Codes-barres unite</h4>

@@ -2030,8 +2030,7 @@ const PackingApp = () => {
               </button>
             </div>
             <p style={{ margin: '0 0 18px', color: '#666', fontSize: '13px' }}>
-              Genere une etiquette sans scan, chez le transporteur choisi. L'expedition n'est <strong>pas</strong> confirmee
-              dans BMS — a faire manuellement si necessaire.
+              Genere une etiquette sans scan, chez le transporteur choisi.
             </p>
 
             {manualResult ? (

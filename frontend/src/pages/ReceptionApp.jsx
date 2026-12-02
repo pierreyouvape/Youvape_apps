@@ -387,14 +387,6 @@ function OrdersList({ token, onOpen }) {
                     <Td>{o.supplier_name}</Td>
                     <Td>
                       <Badge color={st.color} bg={st.bg}>{st.label}</Badge>
-                      {!o.bms_po_id && (
-                        <span style={{ marginLeft: 6 }}>
-                          <Badge color="#B45309" bg="#FEF3C7"
-                            title="Cette commande n'existe pas dans BMS : elle ne peut pas être réceptionnée.">
-                            ⚠ pas dans BMS
-                          </Badge>
-                        </span>
-                      )}
                     </Td>
                     <Td align="right">{o.nb_lines}</Td>
                     <Td align="right" bold>{o.qty_expected}</Td>
@@ -444,26 +436,13 @@ function OrderDetail({ token, order, items, onBack, onStart }) {
             {' '}livraison prévue le {fmtDate(order.expected_date || order.order_date)}
           </p>
         </div>
-        {/* SANS BON DANS BMS, RIEN NE PEUT PARTIR : la route de réception exige
-            l'identifiant de la ligne chez BMS. Mieux vaut le dire ici que laisser
-            compter deux cents pièces pour échouer à la validation. */}
         {/* Un comptage déjà ouvert se REPREND par ce même bouton (l'ouverture rend
             la session en cours, comptage compris) : il doit le dire, sinon on croit
             en ouvrir un second. */}
-        <Btn variant="accent" onClick={onStart} disabled={!order.bms_po_id}
-          title={order.bms_po_id ? undefined : "Cette commande n'existe pas dans BMS"}>
+        <Btn variant="accent" onClick={onStart}>
           {fil?.summary.openSession ? 'Reprendre le comptage' : 'Réceptionner'}
         </Btn>
       </div>
-
-      {!order.bms_po_id && (
-        <div style={{ background: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: 10,
-          padding: '12px 16px', fontSize: 13.5, color: '#7C4A00', marginBottom: 14 }}>
-          Cette commande <strong>n'a jamais été créée dans BMS</strong> : le fournisseur ne l'a
-          pas reçue, et aucune réception ne peut être enregistrée tant qu'elle n'y est pas.
-          Ouvrez-la dans <strong>Commandes fournisseurs</strong> et utilisez « Envoyer à BMS ».
-        </div>
-      )}
 
       <div style={{ background: C.white, borderRadius: 12, border: `1px solid ${C.greyB}`, overflow: 'hidden' }}>
               {fil && (fil.summary.openSession || fil.documents.length > 0) && (
@@ -477,7 +456,7 @@ function OrderDetail({ token, order, items, onBack, onStart }) {
                 {' '}{formatDateUTC(fil.summary.openSession.started_at)} : on le reprend là où il en est,
                 rien n'est perdu.
               </span>
-              <Btn variant="accent" onClick={onStart} disabled={!order.bms_po_id}>
+              <Btn variant="accent" onClick={onStart}>
                 Reprendre le comptage ({fil.summary.openSession.units_counted} pièce{fil.summary.openSession.units_counted > 1 ? 's' : ''} comptée{fil.summary.openSession.units_counted > 1 ? 's' : ''})
               </Btn>
             </div>
@@ -581,7 +560,7 @@ function RecapScreen({ order, result, onList, onOrder }) {
       </div>
 
       {result.notSent?.length > 0 && bloc(
-        'BMS a refusé une partie du comptage', C.red, C.redL,
+        'Une partie du comptage n\'est pas entrée en stock', C.red, C.redL,
         <>
           <div style={{ fontSize: 13.5, color: '#7F1D1D' }}>
             Ces pièces sont physiquement chez nous et <strong>ne sont pas en stock</strong>.
@@ -917,31 +896,7 @@ function CountingScreen({ token, order, items, onBack, onReload, onFinished }) {
   };
 
   /**
-   * Recharge les lignes depuis BMS.
-   *
-   * L'API BMS ne sait pas ajouter une ligne à un bon de commande existant :
-   * recevoir un article absent du bon passe donc par BMS, puis par ce bouton.
-   * Le comptage déjà saisi n'est pas touché.
-   */
-  const recharger = async () => {
-    if (!session) return;
-    setSending(true); setSessionError(null);
-    try {
-      const { data } = await axios.post(
-        `${API_URL}/reception/sessions/${session.id}/refresh`, {}, authHeaders(token),
-      );
-      setSession(data.session || session);
-      onReload();
-      flash(data.added > 0
-        ? `${data.added} ligne(s) reprise(s) depuis BMS`
-        : 'Aucune ligne nouvelle dans BMS');
-    } catch (e) {
-      setSessionError(e.response?.data?.error || e.message);
-    } finally { setSending(false); }
-  };
-
-  /**
-   * Envoie la réception à BMS. IRRÉVERSIBLE : aucune route BMS ne sait annuler
+   * Envoie la réception (entrée en stock du site). IRRÉVERSIBLE : rien ne sait annuler
    * une réception, d'où la confirmation explicite et le message en cas d'échec
    * partiel.
    */
@@ -1047,12 +1002,8 @@ function CountingScreen({ token, order, items, onBack, onReload, onFinished }) {
             Demander le type au scan
           </label>
           <Btn variant="ghost" onClick={() => setAddModal(true)} disabled={sending || !session}
-            title="Un article livré ne figure pas sur le bon ? Ajoutez-le ici, la ligne est créée dans BMS.">
+            title="Un article livré ne figure pas sur le bon ? Ajoutez-le ici, la ligne est ajoutée à la commande.">
             + Ajouter un article
-          </Btn>
-          <Btn variant="ghost" onClick={recharger} disabled={sending || !session}
-            title="Reprendre les lignes ajoutées dans BMS depuis l'ouverture du comptage.">
-            {sending ? '…' : 'Recharger'}
           </Btn>
           <Btn variant="accent" onClick={() => setDiffModal(true)} disabled={totalCounted === 0}>
             Valider
@@ -1282,9 +1233,7 @@ function CountingScreen({ token, order, items, onBack, onReload, onFinished }) {
                     color: '#7C2D12', lineHeight: 1.5 }}>
                     <strong>Le surplus n'est pas en stock.</strong> Il sera compté et envoyé, mais
                     rien ne dit qu'il nous est dû sur ce bon de commande — <strong>à vérifier avec
-                    un responsable</strong> avant de le considérer acquis. Si des pièces ont déjà
-                    été reçues sur ces lignes, BMS refusera le dépassement : ce qui ne passe pas
-                    vous sera dit, et n'entrera pas en stock.
+                    un responsable</strong> avant de le considérer acquis.
                   </div>
                 </div>
               )}
@@ -1294,7 +1243,7 @@ function CountingScreen({ token, order, items, onBack, onReload, onFinished }) {
           <div style={{ background: C.redL, border: `1px solid ${C.red}`, borderRadius: 9,
             padding: '11px 14px', fontSize: 12.5, color: '#7F1D1D', marginBottom: 18 }}>
             <strong>{totalCounted} pièce{totalCounted > 1 ? 's' : ''}</strong> vont entrer en stock
-            dans BMS. Une réception <strong>ne s'annule pas</strong> : aucune route ne le permet,
+            sur le site. Une réception <strong>ne s'annule pas</strong> : aucune route ne le permet,
             il faudrait corriger le stock à la main.
           </div>
 
@@ -1306,7 +1255,7 @@ function CountingScreen({ token, order, items, onBack, onReload, onFinished }) {
               disabled={!allMotifsSet || sending || !session}
               title={!allMotifsSet ? 'Renseignez un motif pour chaque manquant' : undefined}
             >
-              {sending ? 'Envoi…' : `Envoyer ${totalCounted} pièce${totalCounted > 1 ? 's' : ''} à BMS`}
+              {sending ? 'Envoi…' : `Entrer ${totalCounted} pièce${totalCounted > 1 ? 's' : ''} en stock`}
             </Btn>
           </div>
         </Modal>
@@ -1348,7 +1297,7 @@ function AddLineModal({ token, supplierId, busy, onClose, onAdd }) {
   return (
     <Modal title="Ajouter un article à la commande" onClose={onClose} width={620}>
       <p style={{ fontSize: 12.5, color: C.greyT, margin: '0 0 14px' }}>
-        La ligne sera créée dans BMS et ici, rattachée à cette commande. Les quantités sont
+        La ligne sera ajoutée à cette commande. Les quantités sont
         en <strong>pièces</strong>.
       </p>
 
@@ -1490,8 +1439,8 @@ function UnknownModal({ barcode, items, onClose, onAttach }) {
       <div style={{ background: C.accentL, border: `1px solid ${C.accent}`, borderRadius: 9,
         padding: '11px 14px', fontSize: 12.5, color: '#7C4A00', margin: '0 0 16px' }}>
         <strong>L'article n'est pas sur le bon de commande ?</strong> Fermez cette fenêtre et
-        utilisez <strong>« Ajouter un article »</strong> : la ligne est créée dans BMS et ici,
-        rattachée à la commande avec son prix d'achat.
+        utilisez <strong>« Ajouter un article »</strong> : la ligne est ajoutée à la commande
+        avec son prix d'achat.
       </div>
 
       <div style={{ maxHeight: 260, overflowY: 'auto', border: `1px solid ${C.greyB}`,

@@ -293,7 +293,7 @@ function CreateView({ token, onCreated, onCancel }) {
           {[
             ['partial', 'Partiel', 'Catégories, marques, sous-marques'],
             ['global', 'Global', 'Tout le catalogue en stock'],
-            ['location', 'Par emplacement', 'On scanne des emplacements au PDA, corrigés aussitôt dans BMS'],
+            ['location', 'Par emplacement', 'On scanne des emplacements au PDA, corrigés aussitôt dans le stock'],
           ].map(([k, label, hint]) => (
             <button key={k} onClick={() => setKind(k)} style={{
               flex: 1, textAlign: 'left', padding: 14, borderRadius: 12, cursor: 'pointer', fontFamily: 'inherit',
@@ -334,8 +334,8 @@ function CreateView({ token, onCreated, onCancel }) {
         <div style={{ flex: 1, fontSize: 15 }}>
           {spot && (
             <span style={{ color: C.greyT }}>
-              Au PDA, on scanne un emplacement : ses produits s'affichent avec leur quantité BMS, qu'on corrige.
-              Chaque emplacement validé part aussitôt dans BMS.
+              Au PDA, on scanne un emplacement : ses produits s'affichent avec leur quantité en stock, qu'on corrige.
+              Chaque emplacement validé met aussitôt le stock à jour.
             </span>
           )}
           {!spot && empty && <span style={{ color: C.greyT }}>Choisissez au moins une catégorie, sous-catégorie ou marque.</span>}
@@ -469,7 +469,7 @@ function DetailView({ token, id, canWrite, onBack, setMessage }) {
           sub={`${byStatus('counting')} en cours · ${byStatus('closed')} terminé(s)`} />
         <Kpi label="Trouvés hors liste" value={nf.format(s.addedByScan)} sub="références ajoutées au scan" />
         {(s.refWaiting > 0 || s.refErrors > 0) && (
-          <Kpi label="Relevés BMS" value={nf.format(s.refWaiting)} sub={`en attente${s.refErrors ? ` · ${s.refErrors} inconnue(s) de BMS` : ''}`} />
+          <Kpi label="Relevés de stock" value={nf.format(s.refWaiting)} sub={`en attente${s.refErrors ? ` · ${s.refErrors} inconnue(s) du stock` : ''}`} />
         )}
       </div>
 
@@ -580,7 +580,7 @@ function DetailView({ token, id, canWrite, onBack, setMessage }) {
         <>
           <p style={{ margin: 0, fontSize: 13, color: C.greyT }}>
             Une référence revient au PDA quand son écart atteint 5 pièces ET dépasse 15 % du stock théorique.
-            Le recomptage refait le relevé BMS, et c'est lui qui fait foi.
+            Le recomptage refait le relevé du stock, et c'est lui qui fait foi.
           </p>
           <div style={{ ...panel, padding: 0, overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -636,7 +636,7 @@ const GAP_STATE = {
   error: { label: 'Erreur', color: C.red, bg: C.redL },
   ignored: { label: 'Écarté', color: C.greyT, bg: C.grey },
   conform: { label: 'Conforme', color: C.green, bg: C.greenL },
-  unknown: { label: 'Inconnu de BMS', color: C.red, bg: C.redL },
+  unknown: { label: 'Inconnu du stock', color: C.red, bg: C.redL },
 };
 
 const GAP_FILTERS = [
@@ -720,17 +720,17 @@ function GapsView({ token, id, canWrite, setMessage, onChanged }) {
     const p = sum(pickedTodo.filter(g => g.gap > 0), 'gap');
     const m = sum(pickedTodo.filter(g => g.gap < 0), 'gap');
     const v = sum(pickedTodo, 'value');
-    if (!window.confirm(`Envoyer ${pickedTodo.length} écart(s) à BMS ?\n\nEntrées : ${signed(p)} · Sorties : ${signed(m)} pièces\nValeur nette : ${eur.format(v)} HT\n\nChaque écart part en mouvement d'ajustement.`)) return;
-    post('/gaps/send', { itemIds: pickedTodo.map(g => g.id) }, d => `${d.queued} écart(s) en cours d'envoi à BMS.`);
+    if (!window.confirm(`Enregistrer ${pickedTodo.length} écart(s) dans le stock ?\n\nEntrées : ${signed(p)} · Sorties : ${signed(m)} pièces\nValeur nette : ${eur.format(v)} HT\n\nChaque écart part en mouvement d'ajustement.`)) return;
+    post('/gaps/send', { itemIds: pickedTodo.map(g => g.id) }, d => `${d.queued} écart(s) en cours d'enregistrement.`);
   };
   const ignore = () => {
     const list = [...pickedTodo, ...pickedErr];
-    if (!window.confirm(`Écarter ${list.length} écart(s) ? Rien ne partira dans BMS pour ces références.`)) return;
+    if (!window.confirm(`Écarter ${list.length} écart(s) ? Rien ne sera enregistré pour ces références.`)) return;
     post('/gaps/ignore', { itemIds: list.map(g => g.id) }, d => `${d.ignored} écart(s) écarté(s).`);
   };
   const retry = () => {
     const uncertain = pickedErr.some(g => /VÉRIFIEZ/.test(g.pushError || ''));
-    if (uncertain && !window.confirm('Certains envois ont eu une réponse BMS incertaine : avez-vous vérifié dans BMS que le mouvement n\'est PAS passé ? Sinon il partira deux fois.')) return;
+    if (uncertain && !window.confirm('Certains envois ont eu une réponse incertaine : avez-vous vérifié le stock du produit sur le site ? Renvoyer est sans risque, le site ne l\'écrira pas deux fois.')) return;
     post('/gaps/retry', { itemIds: pickedErr.map(g => g.id) }, d => `${d.queued} envoi(s) relancé(s).`);
   };
   const recount = (g) => {
@@ -738,8 +738,8 @@ function GapsView({ token, id, canWrite, setMessage, onChanged }) {
     post(`/items/${g.id}/recount`, {}, () => 'Référence renvoyée au recomptage (PDA › À recompter).');
   };
   const fixLocation = (g, loc) => {
-    if (!window.confirm(`Ranger « ${g.name} » en ${loc} dans BMS (au lieu de ${g.currentLocation || 'aucun emplacement'}) ?`)) return;
-    post(`/items/${g.id}/location`, { location: loc }, d => `Emplacement BMS : ${d.location}.`);
+    if (!window.confirm(`Ranger « ${g.name} » en ${loc} (au lieu de ${g.currentLocation || 'aucun emplacement'}) ?`)) return;
+    post(`/items/${g.id}/location`, { location: loc }, d => `Emplacement : ${d.location}.`);
   };
 
   return (
@@ -749,7 +749,7 @@ function GapsView({ token, id, canWrite, setMessage, onChanged }) {
         <Kpi label="En plus" value={`${signed(sum(plus, 'gap'))} pcs`} sub={eur.format(sum(plus, 'value'))} />
         <Kpi label="En moins" value={`${signed(sum(minus, 'gap'))} pcs`} sub={eur.format(sum(minus, 'value'))} />
         <Kpi label="Valeur nette à traiter" value={eur.format(sum(todo, 'value'))} sub="HT, au coût du catalogue" />
-        <Kpi label="Envoyés à BMS" value={nf.format(sent.length)} sub={`${eur.format(sum(sent, 'value'))} HT`} />
+        <Kpi label="Enregistrés" value={nf.format(sent.length)} sub={`${eur.format(sum(sent, 'value'))} HT`} />
       </div>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -762,7 +762,7 @@ function GapsView({ token, id, canWrite, setMessage, onChanged }) {
         ))}
         <span style={{ flex: 1 }} />
         {canWrite && pickedTodo.length > 0 && (
-          <button disabled={busy} onClick={send} style={btn()}>Envoyer à BMS ({pickedTodo.length})</button>
+          <button disabled={busy} onClick={send} style={btn()}>Enregistrer dans le stock ({pickedTodo.length})</button>
         )}
         {canWrite && pickedErr.length > 0 && (
           <button disabled={busy} onClick={retry} style={btn()}>Réessayer ({pickedErr.length})</button>
@@ -963,7 +963,7 @@ function SpotDetailView({ token, inv, canWrite, onBack, setMessage, reload }) {
           </button>
         )}
         {open && canWrite && (
-          <button onClick={() => act('/cancel', {}, `Annuler « ${inv.name} » ? Les emplacements en cours sont abandonnés ; ce qui est validé reste envoyé à BMS.`, 'Inventaire annulé.')} style={btn('danger')}>
+          <button onClick={() => act('/cancel', {}, `Annuler « ${inv.name} » ? Les emplacements en cours sont abandonnés ; ce qui est validé reste enregistré.`, 'Inventaire annulé.')} style={btn('danger')}>
             Annuler l'inventaire
           </button>
         )}
@@ -978,7 +978,7 @@ function SpotDetailView({ token, inv, canWrite, onBack, setMessage, reload }) {
           sub={`${inv.passes.filter(p => p.status === 'counting').length} en cours`} />
         <Kpi label="Lignes corrigées" value={nf.format(sum('gaps'))} sub={`${signed(sum('pieces'))} pièce(s) au total`} />
         <Kpi label="Valeur des écarts" value={eur.format(sum('value'))} sub="HT, au coût de revient" />
-        <Kpi label="Envois BMS" value={sum('errors') ? `${sum('errors')} erreur(s)` : sum('sending') ? `${sum('sending')} en cours` : 'À jour'}
+        <Kpi label="Enregistrements" value={sum('errors') ? `${sum('errors')} erreur(s)` : sum('sending') ? `${sum('sending')} en cours` : 'À jour'}
           color={sum('errors') ? C.red : undefined} />
       </div>
 
@@ -986,7 +986,7 @@ function SpotDetailView({ token, inv, canWrite, onBack, setMessage, reload }) {
         <select value={filter} onChange={(e) => setFilter(e.target.value)} style={field}>
           <option value="">Tous les emplacements</option>
           <option value="gaps">Avec écart</option>
-          <option value="errors">Avec erreur BMS</option>
+          <option value="errors">Avec erreur d'enregistrement</option>
           <option value="counting">En cours</option>
         </select>
         <span style={{ fontSize: 13, color: C.greyT }}>{shown.length} passage(s) · cliquez sur une ligne pour le détail</span>
@@ -997,7 +997,7 @@ function SpotDetailView({ token, inv, canWrite, onBack, setMessage, reload }) {
           <thead>
             <tr>
               <th style={th}>Emplacement</th><th style={th}>Statut</th><th style={th}>Par</th><th style={th}>Validé le</th>
-              <th style={th}>Produits</th><th style={th}>Écarts</th><th style={th}>Valeur</th><th style={th}>BMS</th><th style={th}>Mail</th>
+              <th style={th}>Produits</th><th style={th}>Écarts</th><th style={th}>Valeur</th><th style={th}>Stock</th><th style={th}>Mail</th>
               {canWrite && open && <th style={th} />}
             </tr>
           </thead>
@@ -1061,7 +1061,7 @@ function SpotLines({ pass, canWrite, act }) {
           <tr>
             <th style={sub}>Produit</th><th style={sub}>SKU</th><th style={sub}>Affiché</th><th style={sub}>Compté</th>
             <th style={sub}>Théorique à l'envoi</th><th style={sub}>Écart</th><th style={sub}>Valeur</th><th style={sub}>Ce qui s'est passé</th>
-            <th style={sub}>BMS</th>
+            <th style={sub}>Stock</th>
           </tr>
         </thead>
         <tbody>
@@ -1084,9 +1084,9 @@ function SpotLines({ pass, canWrite, act }) {
                   {l.pushError && <div style={{ fontSize: 12, color: C.red, marginTop: 3 }}>{l.pushError}</div>}
                   {canWrite && l.pushStatus === 'error' && (
                     <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                      <button onClick={() => act('/spot-lines/retry', { lineIds: [l.id] }, l.pushError?.includes('VÉRIFIEZ') ? 'Avez-vous vérifié dans BMS que le mouvement n\'est pas passé ?' : null, 'Envoi relancé.')}
+                      <button onClick={() => act('/spot-lines/retry', { lineIds: [l.id] }, l.pushError?.includes('VÉRIFIEZ') ? 'Avez-vous vérifié le stock du produit sur le site ?' : null, 'Envoi relancé.')}
                         style={{ ...btn('ghost'), padding: '4px 8px', fontSize: 12 }}>Réessayer</button>
-                      <button onClick={() => act('/spot-lines/ignore', { lineIds: [l.id] }, 'Laisser tomber cet envoi ? Rien ne partira dans BMS pour cette ligne.', 'Envoi laissé de côté.')}
+                      <button onClick={() => act('/spot-lines/ignore', { lineIds: [l.id] }, 'Laisser tomber cet envoi ? Rien ne sera enregistré pour cette ligne.', 'Envoi laissé de côté.')}
                         style={{ ...btn('ghost'), padding: '4px 8px', fontSize: 12 }}>Laisser tomber</button>
                     </div>
                   )}

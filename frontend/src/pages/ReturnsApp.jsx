@@ -269,7 +269,7 @@ function ValidationForm({ ret, onDone, setMessage }) {
 
   const submit = async () => {
     const restock = lines.reduce((n, l) => n + dest[l.id].restock, 0);
-    if (restock && !window.confirm(`${restock} pièce(s) vont être remises en stock dans BMS. C'est définitif : continuer ?`)) return;
+    if (restock && !window.confirm(`${restock} pièce(s) vont être remises en stock. C'est définitif : continuer ?`)) return;
     setSaving(true);
     setError('');
     try {
@@ -277,7 +277,7 @@ function ValidationForm({ ret, onDone, setMessage }) {
         destinations: lines.map(l => ({ lineId: l.id, ...dest[l.id] })),
       });
       if (data.restockErrors?.length) {
-        setMessage({ kind: 'error', text: `Retour validé, mais BMS a refusé une remise en stock : ${data.restockErrors.join(' ; ')}` });
+        setMessage({ kind: 'error', text: `Retour validé, mais une remise en stock a été refusée : ${data.restockErrors.join(' ; ')}` });
       } else {
         setMessage({ kind: 'ok', text: 'Retour validé.' });
       }
@@ -415,8 +415,8 @@ function ReceivedLines({ ret, canWrite, onDone, setMessage }) {
     try {
       const { data } = await axios.post(`${RETURNS_API}/${ret.id}/restock`);
       setMessage(data.restockErrors?.length
-        ? { kind: 'error', text: `BMS refuse encore : ${data.restockErrors.join(' ; ')}` }
-        : { kind: 'ok', text: 'Remise en stock faite dans BMS.' });
+        ? { kind: 'error', text: `Remise en stock toujours refusée : ${data.restockErrors.join(' ; ')}` }
+        : { kind: 'ok', text: 'Remise en stock faite.' });
       onDone(data);
     } catch (e) {
       setMessage({ kind: 'error', text: errorText(e) });
@@ -450,8 +450,8 @@ function ReceivedLines({ ret, canWrite, onDone, setMessage }) {
                         <span>
                           {l.qty_restock} remis en stock{' '}
                           {l.restocked_qty >= l.qty_restock
-                            ? <Chip color={C.green} bg={C.greenL}>BMS{l.bms_movement_id ? ` n°${l.bms_movement_id}` : ''}</Chip>
-                            : <Chip color={C.red} bg={C.redL}>pas encore dans BMS</Chip>}
+                            ? <Chip color={C.green} bg={C.greenL}>fait{l.bms_movement_id ? ` (mvt n°${l.bms_movement_id})` : ''}</Chip>
+                            : <Chip color={C.red} bg={C.redL}>pas encore fait</Chip>}
                         </span>
                       )}
                       {l.qty_supplier > 0 && (
@@ -474,7 +474,7 @@ function ReceivedLines({ ret, canWrite, onDone, setMessage }) {
       {pending && canWrite && (
         <div style={{ padding: 14, display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" onClick={retry} disabled={retrying} style={btn('primary', retrying)}>
-            {retrying ? 'Envoi…' : 'Relancer la remise en stock BMS'}
+            {retrying ? 'Envoi…' : 'Relancer la remise en stock'}
           </button>
         </div>
       )}
@@ -641,12 +641,12 @@ function ReplacementModal({ ret, onClose, onDone, setMessage }) {
           {data?.lost ? 'Renvoi du colis perdu' : 'Commande de renvoi'} — retour n°{ret.id}
         </div>
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto', minHeight: 0 }}>
-          {!data && !error && <span style={{ color: C.greyT }}>Lecture du stock BMS…</span>}
+          {!data && !error && <span style={{ color: C.greyT }}>Lecture du stock…</span>}
           {data && (
             <>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr><th style={th}>Article</th><th style={{ ...th, textAlign: 'right' }}>Dispo BMS</th><th style={{ ...th, textAlign: 'right' }}>À renvoyer</th></tr>
+                  <tr><th style={th}>Article</th><th style={{ ...th, textAlign: 'right' }}>Disponible</th><th style={{ ...th, textAlign: 'right' }}>À renvoyer</th></tr>
                 </thead>
                 <tbody>
                   {data.items.map(i => {
@@ -699,7 +699,7 @@ function ReplacementModal({ ret, onClose, onDone, setMessage }) {
                           )}
                           {swap[i.lineId] && <div style={{ fontSize: 13, fontWeight: 700, color: RETURNS_COLOR, marginTop: 4 }}>→ {swap[i.lineId].name}</div>}
                           {data.lost && ko && !e.loading && (
-                            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.red, marginTop: 4 }}>Stock BMS insuffisant : renvoi impossible</div>
+                            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.red, marginTop: 4 }}>Stock insuffisant : renvoi impossible</div>
                           )}
                         </td>
                         <td style={{ ...td, textAlign: 'right', color: ko ? C.red : C.dark, fontWeight: 700 }}>
@@ -871,7 +871,7 @@ function OutcomePanel({ ret, canWrite, onDone, setMessage }) {
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <button type="button" onClick={() => setReplacementOpen(true)} style={btn('primary')}>Créer la commande de renvoi</button>
               <span style={{ fontSize: 12.5, color: C.greyT }}>
-                Commande WooCommerce à 0 €, stock BMS vérifié.
+                Commande WooCommerce à 0 €, stock vérifié.
                 {ret.reason === LOST_REASON && ' Colis perdu : même méthode d’expédition que la commande.'}
               </span>
             </div>
@@ -886,7 +886,7 @@ function OutcomePanel({ ret, canWrite, onDone, setMessage }) {
                 style={btn('primary', saving)}
               >Créer l’étiquette d’expédition</button>
               <span style={{ fontSize: 12.5, color: C.greyT }}>
-                Commande #{ret.wp_order_id}, adresse et point relais de la commande, sans sortie de stock BMS.
+                Commande #{ret.wp_order_id}, adresse et point relais de la commande, sans sortie de stock.
                 Chronopost Relais part en 2Shop, Chronopost Domicile en Colissimo.
               </span>
             </div>

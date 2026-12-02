@@ -27,14 +27,14 @@ const SWITCHES = [
     key: 'status_changes_enabled',
     title: 'Changements de statut des commandes',
     label: 'Autoriser le plugin à changer le statut des commandes',
-    help: 'Coupé : le plugin écrit seulement le suivi (métas et note) sur la commande, sans changer son statut ni envoyer de mail. À garder coupé tant que BMS pose les statuts.',
+    help: 'Coupé : le plugin écrit seulement le suivi (métas et note) sur la commande, sans changer son statut ni envoyer de mail. À garder ALLUMÉ : c\'est le plugin qui passe les commandes en Terminée et envoie le mail d\'expédition.',
     warning: 'Activé : chaque expédition envoyée par l\'app change le statut de la commande et peut prévenir le client.',
   },
   {
     key: 'stock_changes_enabled',
     title: 'Mouvements de stock',
     label: 'Autoriser le plugin à modifier le stock des produits',
-    help: 'Coupé : le plugin refuse tout mouvement de stock, rien ne bouge. À garder coupé tant que BMS gère le stock : il le réécrit chaque nuit, nos écarts seraient effacés.',
+    help: 'Coupé : le plugin refuse tout mouvement de stock, rien ne bouge. À garder ALLUMÉ : réceptions, mouvements PDA, inventaires, retours et prélèvements passent par lui.',
     warning: 'Activé : chaque mouvement envoyé par l\'app modifie le stock du site.',
   },
 ];
@@ -367,7 +367,7 @@ const ToShipSetting = ({ token, app, siteOptions, pluginStatuses, onSaved }) => 
   return (
     <Setting
       title="Statuts considérés « à expédier »"
-      help="Décision de l'app, enregistrée chez nous : une commande importée dans un de ces statuts part en préparation. Ne pilote rien tant que la liste du Picking vient de BMS."
+      help="Décision de l'app, enregistrée chez nous : une commande importée dans un de ces statuts part en préparation."
       changed={changed}
       isDefault={same(value, app.to_ship_default)}
       onReset={() => edit(app.to_ship_default)}
@@ -569,7 +569,7 @@ export default function PluginLogistiqueSection({ token }) {
         <button onClick={load} style={{ ...btn(false), marginLeft: 'auto', padding: '5px 10px', fontSize: 12.5 }}>Actualiser</button>
       </div>
       <p style={{ margin: '0 0 16px', fontSize: 13, color: C.greyT }}>
-        Ce qui remplacera les écritures de BMS dans WooCommerce : statut d&apos;expédition et suivi des colis.
+        Ce que l&apos;app écrit dans WooCommerce : statut d&apos;expédition, suivi des colis et stock.
         Les réglages du plugin sont enregistrés sur le site ; la connexion et les statuts « à expédier », dans l&apos;app.
       </p>
 
@@ -587,8 +587,7 @@ export default function PluginLogistiqueSection({ token }) {
       {data?.connection.configured && !data.installed && !data.site_error && (
         <Box kind="info">
           <strong>Plugin non installé ou pas encore activé sur le site.</strong>{' '}
-          C&apos;est normal jusqu&apos;à la sortie de BMS : le plugin sera activé ce jour-là, et ses réglages
-          se feront ici.
+          Sans lui, ni les expéditions ni les mouvements de stock ne peuvent être écrits sur le site.
         </Box>
       )}
 
@@ -629,8 +628,7 @@ export default function PluginLogistiqueSection({ token }) {
         <>
           <h3 style={{ margin: '14px 0 2px', fontSize: 15, color: C.primary }}>Action sur WooCommerce</h3>
           <div style={{ fontSize: 12.5, color: C.greyT, marginBottom: 4 }}>
-            Ce que l&apos;app envoie au site, et ce que le plugin a le droit d&apos;y faire. Le suivi des colis peut
-            s&apos;écrire dès maintenant ; statuts et stock attendent la sortie de BMS.
+            Ce que l&apos;app envoie au site, et ce que le plugin a le droit d&apos;y faire.
           </div>
           <ShipPushSetting
             token={token}

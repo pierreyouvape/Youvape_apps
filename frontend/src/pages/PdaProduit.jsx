@@ -205,7 +205,7 @@ function LocationSheet({ current, initial, locations, scanTarget, busy, onSave, 
         <div style={{ marginTop: 8, fontSize: 15, fontWeight: 700, color: resolved ? C.green : C.amber }}>
           {resolved
             ? (resolved === current ? 'C\'est déjà son emplacement.' : `Nouvel emplacement : ${resolved}`)
-            : (locations.length > 0 ? 'Emplacement inconnu de BMS.' : '')}
+            : (locations.length > 0 ? 'Emplacement inconnu.' : '')}
         </div>
       )}
       {suggestions.length > 0 && (
@@ -219,7 +219,7 @@ function LocationSheet({ current, initial, locations, scanTarget, busy, onSave, 
         disabled={busy || !canSave} onClick={() => onSave(resolved || value.trim())}
         style={{ ...bigBtn(canSave ? C.violet : C.greyB, canSave ? C.white : C.greyT), width: '100%', marginTop: 14 }}
       >
-        {busy ? 'Envoi à BMS…' : 'Enregistrer dans BMS'}
+        {busy ? 'Enregistrement…' : 'Enregistrer'}
       </button>
     </Sheet>
   );
@@ -349,7 +349,7 @@ function MovementSheet({ product, reasons, scanTarget, busy, onSave, onClose }) 
         onClick={() => onSave({ reason, direction: dir, qty: n, comment: comment.trim() })}
         style={{ ...bigBtn(canSave ? (dir === 'in' ? C.green : C.red) : C.greyB, canSave ? C.white : C.greyT), width: '100%', marginTop: 14 }}
       >
-        {busy ? 'Envoi à BMS…' : canSave ? `Envoyer à BMS : ${signed} (${def.label})` : 'Envoyer à BMS'}
+        {busy ? 'Enregistrement…' : canSave ? `Enregistrer : ${signed} (${def.label})` : 'Enregistrer le mouvement'}
       </button>
     </Sheet>
   );
@@ -428,7 +428,7 @@ function ProductScreen({ token, productId, locations, reasons, scanTarget, onSca
 
       <div style={card}>
         <div style={{ display: 'flex', alignItems: 'center' }}>
-          <span style={{ ...label, flex: 1 }}>Stock BMS</span>
+          <span style={{ ...label, flex: 1 }}>Stock</span>
           <button onClick={load} disabled={loading} style={{ ...smallBtn, padding: '5px 10px', fontSize: 13 }}>
             {loading ? '…' : 'Actualiser'}
           </button>

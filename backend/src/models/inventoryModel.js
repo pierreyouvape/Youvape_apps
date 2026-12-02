@@ -481,7 +481,7 @@ const requestRecount = async (inventoryId, itemId, userId) => {
   await assertOpen(inventoryId);
   const g = (await gaps(inventoryId)).find(x => x.id === Number(itemId));
   if (!g) throw httpError(404, 'Référence introuvable ou pas encore définitive.');
-  if (['sent', 'sending', 'queued'].includes(g.state)) throw httpError(400, 'Écart déjà envoyé à BMS : plus de recomptage possible.');
+  if (['sent', 'sending', 'queued'].includes(g.state)) throw httpError(400, 'Écart déjà enregistré : plus de recomptage possible.');
   await pool.query(
     `UPDATE inventory_items
         SET status = 'recount', first_counted = COALESCE(first_counted, $2), first_theoretical = COALESCE(first_theoretical, $3),
@@ -527,10 +527,10 @@ const closeCheck = async (inventoryId) => {
   if (s.locations) reasons.push(`${s.locations} emplacement(s) pas encore validé(s)`);
   if (s.pending) reasons.push(`${s.pending} référence(s) pas encore comptée(s)`);
   if (s.recount) reasons.push(`${s.recount} recomptage(s) à faire`);
-  if (s.ref_waiting) reasons.push(`${s.ref_waiting} relevé(s) BMS en attente`);
+  if (s.ref_waiting) reasons.push(`${s.ref_waiting} relevé(s) de stock en attente`);
   if (todo) reasons.push(`${todo} écart(s) à envoyer ou écarter`);
-  if (s.sending) reasons.push(`${s.sending} envoi(s) BMS en cours`);
-  if (s.errors) reasons.push(`${s.errors} envoi(s) BMS en erreur`);
+  if (s.sending) reasons.push(`${s.sending} envoi(s) en cours`);
+  if (s.errors) reasons.push(`${s.errors} envoi(s) en erreur`);
   return { closable: reasons.length === 0, reasons };
 };
 

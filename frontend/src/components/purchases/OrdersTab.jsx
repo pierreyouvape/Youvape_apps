@@ -175,19 +175,6 @@ const OrdersTab = ({ token }) => {
     searchTimeoutRef.current = setTimeout(() => setSearchQuery(value.trim()), 300);
   };
 
-  // BMS sync commandes
-  const [syncing, setSyncing] = useState(false);
-  const [lastSync, setLastSync] = useState(null);
-  const [syncResult, setSyncResult] = useState(null);
-
-  useEffect(() => {
-    axios.get(`${API_URL}/purchases/orders/bms-sync-info`, {
-      headers: { Authorization: `Bearer ${token}` }
-    }).then(r => {
-      setLastSync(r.data.data?.last_sync_at);
-    }).catch(() => {});
-  }, [token]);
-
   const statusLabels = {
     draft: 'Brouillon',
     sent: 'Envoyée',
@@ -297,7 +284,7 @@ const OrdersTab = ({ token }) => {
 
   // Delete order
   const deleteOrder = async (orderId) => {
-    if (!confirm('Supprimer cette commande ?\n\nAttention : elle ne sera supprimée que de l\'app, pas de BMS.')) return;
+    if (!confirm('Supprimer cette commande ?')) return;
 
     try {
       await axios.delete(`${API_URL}/purchases/orders/${orderId}`, {
@@ -316,7 +303,7 @@ const OrdersTab = ({ token }) => {
   // flags : drapeaux d'envoi forcé décidés par l'utilisateur après un refus BMS
   // « décidable » (skip_missing, ignore_total_mismatch) — cf. bmsRetryFlags côté API.
   const sendToBms = async (orderId, flags = null) => {
-    if (!flags && !confirm('Envoyer cette commande à BMS ?')) return;
+    if (!flags && !confirm('Valider cette commande ?\n\nElle passe en « Envoyée » et devient réceptionnable.')) return;
     setSendingBms(true);
     let retryFlags = null;
     try {
@@ -327,10 +314,9 @@ const OrdersTab = ({ token }) => {
       );
       const skipped = response.data.skipped_items || [];
       alert(skipped.length
-        ? `Commande envoyée à BMS sans ${skipped.length} produit(s) absent(s) du catalogue BMS :\n` +
-          skipped.map(p => `  • ${p.name} (${p.sku})`).join('\n') +
-          `\n\nCes produits ne sont PAS dans le bon de commande BMS (une note a été ajoutée à la commande) : créez-les dans BMS puis ajoutez-les au bon de commande.`
-        : 'Commande envoyée à BMS avec succès');
+        ? `Commande validée sans ${skipped.length} produit(s) :\n` +
+          skipped.map(p => `  • ${p.name} (${p.sku})`).join('\n')
+        : 'Commande validée');
       setSelectedOrder(response.data.data);
       loadOrders();
     } catch (err) {
@@ -343,11 +329,11 @@ const OrdersTab = ({ token }) => {
         const label = data.code === 'BMS_MISSING_PRODUCTS'
           ? `sans ${(data.missing_skus || []).length > 1 ? 'ces produits' : 'ce produit'}`
           : 'en l\'état';
-        if (confirm(`${data.error}\n\nEnvoyer quand même la commande à BMS ${label} ?`)) {
+        if (confirm(`${data.error}\n\nValider quand même la commande ${label} ?`)) {
           retryFlags = { ...(flags || {}), ...data.retry_flags };
         }
       } else {
-        alert(data?.error || 'Erreur lors de l\'envoi à BMS');
+        alert(data?.error || 'Erreur lors de la validation de la commande');
       }
     } finally {
       setSendingBms(false);
@@ -381,27 +367,6 @@ const OrdersTab = ({ token }) => {
         }
       } catch {}
       alert(message);
-    }
-  };
-
-  // Sync BMS orders
-  const syncBMS = async () => {
-    if (!confirm(`Synchroniser les commandes BMS depuis le ${lastSync ? new Date(lastSync).toLocaleString('fr-FR') : 'début'} ?`)) return;
-    setSyncing(true);
-    setSyncResult(null);
-    try {
-      const response = await axios.post(`${API_URL}/purchases/orders/sync-bms`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const result = response.data.data;
-      setSyncResult(result);
-      setLastSync(new Date().toISOString());
-      loadOrders();
-    } catch (err) {
-      console.error('Erreur sync BMS:', err);
-      alert(err.response?.data?.error || 'Erreur lors de la synchronisation BMS');
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -459,7 +424,7 @@ const OrdersTab = ({ token }) => {
       // local a réussi, mais le taire laisserait croire que BMS suit.
       const avertissements = response.data.data?.bms_warnings;
       if (Array.isArray(avertissements) && avertissements.length > 0) {
-        alert('Commande enregistrée, mais BMS n\'a pas pu suivre entièrement :\n\n'
+        alert('Commande enregistrée, avec des avertissements :\n\n'
           + avertissements.map(a => `• ${a}`).join('\n'));
       }
       loadOrders();
@@ -730,14 +695,6 @@ const OrdersTab = ({ token }) => {
           >
             🔄 Actualiser
           </button>
-          <button
-            className="btn btn-secondary"
-            onClick={syncBMS}
-            disabled={syncing}
-            title={lastSync ? `Dernier import : ${new Date(lastSync).toLocaleString('fr-FR')}` : 'Aucun import précédent'}
-          >
-            {syncing ? 'Synchronisation...' : '⬇ Sync commandes BMS'}
-          </button>
           <LinkBox
             to="/purchases/import-pdf"
             display="inline-block"
@@ -754,15 +711,6 @@ const OrdersTab = ({ token }) => {
           </LinkBox>
         </div>
 
-        {syncResult && (
-          <div className="alert alert-success" style={{ marginBottom: '16px' }}>
-            Sync commandes — {syncResult.created} créée(s), {syncResult.updated} mise(s) à jour, {syncResult.skipped} ignorée(s) (fournisseur inconnu)
-            <button
-              onClick={() => setSyncResult(null)}
-              style={{ marginLeft: '12px', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-            >✕</button>
-          </div>
-        )}
 
         {loading ? (
           <div className="loading">
@@ -835,14 +783,6 @@ const OrdersTab = ({ token }) => {
                         BMS. Rien ne la distinguait des autres — même statut, même
                         couleur — alors qu'un envoi refusé (un produit pas encore
                         créé dans BMS, par exemple) la laisse précisément là. */}
-                    {!order.bms_po_id && order.status !== 'draft' && order.status !== 'cancelled' && (
-                      <span
-                        className="badge-no-bms"
-                        title="Cette commande n'a jamais été créée dans BMS : le fournisseur ne l'a pas reçue, et elle ne peut pas être réceptionnée. Ouvrez-la et utilisez « Envoyer à BMS »."
-                      >
-                        ⚠ Pas dans BMS
-                      </span>
-                    )}
                   </td>
                   <td>{formatDate(order.order_date)}</td>
                   {/* « Reçue » ne se dit qu'une fois reçue : la date est celle de
@@ -1019,7 +959,7 @@ const OrdersTab = ({ token }) => {
                           {r.refuses?.length > 0 && (
                             <div style={{ marginTop: '10px', padding: '9px 12px', borderRadius: '6px',
                               background: '#fef2f2', border: '1px solid #fecaca', fontSize: '13px' }}>
-                              <strong style={{ color: '#991b1b' }}>Refusé par BMS — pas en stock :</strong>
+                              <strong style={{ color: '#991b1b' }}>Refusé — pas en stock :</strong>
                               <ul style={{ margin: '5px 0 0', paddingLeft: '18px' }}>
                                 {r.refuses.map((x, i) => (
                                   <li key={i}>
@@ -1326,8 +1266,7 @@ const OrdersTab = ({ token }) => {
                       style={{ width: '100%', padding: '7px 10px', border: '1px solid #ccc', borderRadius: '4px' }}
                     />
                     <div style={{ fontSize: '12px', color: '#6b7280', marginTop: '4px' }}>
-                      Visible dans la liste des réceptions et renvoyée dans BMS.
-                      BMS refuse de la vider : une fois posée, elle se remplace mais ne s'efface pas.
+                      Visible dans la liste des réceptions.
                     </div>
                   </div>
 
@@ -1540,12 +1479,10 @@ const OrdersTab = ({ token }) => {
                     <button className="btn btn-secondary" onClick={() => exportOrder(selectedOrder.id, 'supplier')}>
                       📄 Export fournisseur
                     </button>
-                    {!selectedOrder.bms_po_id ? (
+                    {!selectedOrder.bms_po_id && selectedOrder.status === 'draft' && (
                       <button className="btn btn-secondary" onClick={() => sendToBms(selectedOrder.id)} disabled={sendingBms}>
-                        {sendingBms ? 'Envoi...' : '📤 Envoyer à BMS'}
+                        {sendingBms ? 'Validation...' : '📤 Valider la commande'}
                       </button>
-                    ) : (
-                      <span style={{ color: '#10b981', fontSize: '13px', padding: '8px' }}>BMS #{selectedOrder.bms_po_id}</span>
                     )}
                     {/* Le pont vers la réception : on ne devrait pas avoir à
                         retrouver la commande dans une autre liste pour compter
@@ -1557,7 +1494,7 @@ const OrdersTab = ({ token }) => {
                         neuve sur un bon terminé, et la liste des réceptions ne montre
                         que les bons en attente. Mais il ne doit pas laisser croire
                         qu'il reste de la marchandise à compter : le libellé le dit. */}
-                    {selectedOrder.bms_po_id && (
+                    {selectedOrder.status !== 'draft' && selectedOrder.status !== 'cancelled' && (
                       <LinkBox
                         to={`/reception?order=${selectedOrder.id}`}
                         className="btn btn-secondary"

@@ -163,7 +163,7 @@ const getPass = async (passId, userId) => {
 const openPass = async (inventoryId, code, userId) => {
   const v = await loadOpenInventory(inventoryId);
   const location = pdaProductModel.resolveLocation(await pdaProductModel.listLocations(), code);
-  if (!location) throw httpError(404, `Emplacement inconnu de BMS : « ${String(code || '').trim()} ».`);
+  if (!location) throw httpError(404, `Emplacement inconnu : « ${String(code || '').trim()} ».`);
 
   const { rows: [current] } = await pool.query(
     `${PASS_SQL} WHERE s.location = $1 AND s.status = 'counting'`, [location]
@@ -268,7 +268,7 @@ const scan = async (passId, userId, code, chosenProductId) => {
   if (line.locked_by_inventory) throw httpError(409, `Produit compté dans l'inventaire « ${line.locked_by_inventory} » : rien à faire ici.`);
   if (line.ref_error) throw httpError(409, `${line.ref_error} : rien à corriger ici.`);
   if (line.qty == null && line.outcome !== 'moved') {
-    if (line.ref_needed) throw httpError(409, 'Stock en cours de lecture dans BMS : rescannez dans un instant.');
+    if (line.ref_needed) throw httpError(409, 'Stock en cours de lecture : rescannez dans un instant.');
     await pool.query(
       `UPDATE inventory_spot_lines SET qty = COALESCE(shown_qty, 0), outcome = 'count', counted_by = $2, counted_at = NOW()
         WHERE id = $1`,
@@ -305,7 +305,7 @@ const moveLine = async (passId, userId, lineId, code) => {
   const l = await loadLine(passId, lineId);
   if (l.added) throw httpError(400, 'Produit ajouté ici : retirez-le plutôt.');
   const target = pdaProductModel.resolveLocation(await pdaProductModel.listLocations(), code);
-  if (!target) throw httpError(404, `Emplacement inconnu de BMS : « ${String(code || '').trim()} ».`);
+  if (!target) throw httpError(404, `Emplacement inconnu : « ${String(code || '').trim()} ».`);
   if (target === s.location) throw httpError(400, `C'est l'emplacement que vous comptez (${target}).`);
   await pool.query(
     `UPDATE inventory_spot_lines SET outcome = 'moved', moved_to = $2, qty = NULL, counted_by = $3, counted_at = NOW()
@@ -381,7 +381,7 @@ const validate = async (passId, userId) => {
   const reading = lines.filter(l => l.ref_needed && !l.added && !l.locked_by_inventory);
   if (reading.length) {
     inventorySpotService.kickRefs();
-    throw httpError(409, `Stock encore en lecture dans BMS (${reading.length} produit${reading.length > 1 ? 's' : ''}) : patientez quelques secondes.`);
+    throw httpError(409, `Stock encore en lecture (${reading.length} produit${reading.length > 1 ? 's' : ''}) : patientez quelques secondes.`);
   }
   const unseen = lines.filter(mustBeSeen);
   if (unseen.length) {
@@ -485,8 +485,8 @@ const closeCheck = async (inventoryId) => {
   );
   const reasons = [];
   if (s.counting) reasons.push(`${s.counting} emplacement(s) en cours de comptage`);
-  if (s.sending) reasons.push(`${s.sending} envoi(s) BMS en cours`);
-  if (s.errors) reasons.push(`${s.errors} envoi(s) BMS en erreur`);
+  if (s.sending) reasons.push(`${s.sending} envoi(s) en cours`);
+  if (s.errors) reasons.push(`${s.errors} envoi(s) en erreur`);
   return { closable: reasons.length === 0, reasons };
 };
 

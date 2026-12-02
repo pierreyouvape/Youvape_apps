@@ -288,8 +288,8 @@ const CreateOrderPage = () => {
           ? `sans ${(bmsError.missing_skus || []).length > 1 ? 'ces produits' : 'ce produit'}`
           : 'en l\'état';
         if (bmsError.can_send_anyway &&
-            confirm(`Commande ${orderNum} créée, mais NON envoyée à BMS.\n\n${bmsError.message}\n\n` +
-                    `Envoyer quand même la commande à BMS ${label} ?`)) {
+            confirm(`Commande ${orderNum} créée, mais NON validée.\n\n${bmsError.message}\n\n` +
+                    `Valider quand même la commande ${label} ?`)) {
           try {
             const sent = await axios.post(
               `${API_URL}/purchases/orders/${created.id}/send-bms`,
@@ -298,18 +298,18 @@ const CreateOrderPage = () => {
             );
             const skipped = sent.data.skipped_items || [];
             alert(skipped.length
-              ? `Commande ${orderNum} envoyée à BMS sans ${skipped.length} produit(s) : ` +
+              ? `Commande ${orderNum} validée sans ${skipped.length} produit(s) : ` +
                 skipped.map(p => p.sku).join(', ')
-              : `Commande ${orderNum} envoyée à BMS.`);
+              : `Commande ${orderNum} validée.`);
           } catch (e) {
-            alert(e.response?.data?.error || 'Erreur lors de l\'envoi à BMS');
+            alert(e.response?.data?.error || 'Erreur lors de la validation de la commande');
           }
         } else {
-          alert(`Commande ${orderNum} créée avec ${items.length} article(s), mais NON envoyée à BMS :\n\n${bmsError.message}\n\n` +
-                `Vous pourrez l'envoyer depuis l'onglet Commandes.`);
+          alert(`Commande ${orderNum} créée avec ${items.length} article(s), mais NON validée :\n\n${bmsError.message}\n\n` +
+                `Vous pourrez la valider depuis l'onglet Commandes.`);
         }
       } else {
-        alert(`Commande ${orderNum} créée avec ${items.length} article(s)${sendToBMS ? ' et envoyée à BMS' : ''}`);
+        alert(`Commande ${orderNum} créée avec ${items.length} article(s)${sendToBMS ? ' et validée' : ''}`);
       }
       navigate('/purchases/commandes');
     } catch (err) {
@@ -828,7 +828,7 @@ const CreateOrderPage = () => {
                 opacity: creatingOrder || !supplierId || orderItems.length === 0 ? 0.6 : 1
               }}
             >
-              {creatingOrder ? 'Création...' : 'Créer dans BMS'}
+              {creatingOrder ? 'Création...' : 'Créer et valider'}
             </button>
           </div>
         </div>

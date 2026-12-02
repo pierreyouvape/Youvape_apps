@@ -87,14 +87,16 @@ const buildDiffMail = (rows, appUrl) => {
  * @param {{order_number, paid_label, status, shipping_method,
  *          lines: {sku, name, qty}[], bms: 'same'|'different'|'absent'}[]} rows
  * @param {?string} photoLabel - heure de la photo BMS lue
+ * @param {{ cut?: boolean }} [opts] - BMS coupé (02/12/2026) : plus de colonne BMS,
+ *   la liste du Picking EST notre règle, la comparer à elle-même ne dirait rien.
  */
-const buildCheckMail = (rows, appUrl, photoLabel = null) => {
+const buildCheckMail = (rows, appUrl, photoLabel = null, { cut = false } = {}) => {
   const subject = `Picking : ${plural(rows.length, 'commande', 'commandes')} à vérifier (payées il y a plus de 3 jours)`;
   const html = [`<p>Commandes encore à expédier d'après notre règle, plus de 3 jours après leur paiement. `
-    + `Chacune n'est signalée qu'une fois.${photoLabel ? ` Photo BMS de ${escapeHtml(photoLabel)}.` : ''}</p>`,
+    + `Chacune n'est signalée qu'une fois.${photoLabel && !cut ? ` Photo BMS de ${escapeHtml(photoLabel)}.` : ''}</p>`,
   `<table style="${TABLE}"><tr><th style="${TH}">Commande</th><th style="${TH}">Payée le</th>`
     + `<th style="${TH}">Statut site</th><th style="${TH}">Transporteur</th><th style="${TH}">Reste à expédier</th>`
-    + `<th style="${TH}">BMS</th></tr>`];
+    + (cut ? '' : `<th style="${TH}">BMS</th>`) + '</tr>'];
   const text = [];
   for (const r of rows) {
     const lines = (r.lines || []).map(l => `${l.qty} × ${escapeHtml(l.name || l.sku)} (${escapeHtml(l.sku)})`).join('<br>');
@@ -103,9 +105,9 @@ const buildCheckMail = (rows, appUrl, photoLabel = null) => {
       + `<td style="${TD}">${escapeHtml(statusLabel(r.status))}</td>`
       + `<td style="${TD}">${escapeHtml(r.shipping_method || '?')}</td>`
       + `<td style="${TD}">${lines}</td>`
-      + `<td style="${TD}">${escapeHtml(BMS_STATES[r.bms] || r.bms)}</td></tr>`);
+      + (cut ? '' : `<td style="${TD}">${escapeHtml(BMS_STATES[r.bms] || r.bms)}</td>`) + '</tr>');
     text.push(`- ${r.order_number} (payée ${r.paid_label}, ${statusLabel(r.status)}, ${r.shipping_method || '?'}) : `
-      + (r.lines || []).map(l => `${l.qty} × ${l.sku}`).join(', ') + ` — ${BMS_STATES[r.bms] || r.bms}`);
+      + (r.lines || []).map(l => `${l.qty} × ${l.sku}`).join(', ') + (cut ? '' : ` — ${BMS_STATES[r.bms] || r.bms}`));
   }
   html.push('</table>');
   return { subject, html: html.join('\n'), text: text.join('\n') };

@@ -184,7 +184,7 @@ function OrderItemsDetail({ order, detail }) {
             <td style={dtd}>
               {l.name || '—'}
               <div style={{ ...sub, color: C.amber }}>
-                À expédier dans BMS, mais aucun article de la commande WooCommerce ne porte ce SKU : un remboursement n'y serait pas déduit.
+                À expédier, mais aucun article de la commande WooCommerce ne porte ce SKU : un remboursement n'y serait pas déduit.
               </div>
             </td>
             <td style={{ ...dtd, fontFamily: 'monospace', fontSize: 12, color: C.greyT }}>{l.sku}</td>
@@ -400,7 +400,7 @@ function OrdersView({ token, canWrite, onWavesCreated, setMessage }) {
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, fontSize: 13, color: C.greyT, flexWrap: 'wrap' }}>
         <span>
-          Relevé BMS : {data.syncedAt ? formatDateUTC(data.syncedAt) : 'jamais'} · la liste se recharge seule toutes les 2 min
+          Liste mise à jour : {data.syncedAt ? formatDateUTC(data.syncedAt) : 'jamais'} · la liste se recharge seule toutes les 2 min
         </span>
         <button onClick={refresh} disabled={refreshing} style={{ ...btn(), padding: '5px 12px', fontSize: 12.5 }}>
           {refreshing ? 'Actualisation…' : '↻ Actualiser'}

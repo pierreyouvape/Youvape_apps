@@ -146,7 +146,7 @@ const checkDestination = (line, d, returnRequired) => {
     throw httpError(400, `« ${name} » : ${line.qty} pièce(s) à répartir, ${restock + supplier + noRestock} réparties.`);
   }
   if (restock && !returnRequired) throw httpError(400, `« ${name} » : pas de retour exigé, rien à remettre en stock.`);
-  if (restock && !line.sku) throw httpError(400, `« ${name} » : produit sans SKU, BMS ne le connaît pas.`);
+  if (restock && !line.sku) throw httpError(400, `« ${name} » : produit sans SKU, il ne peut pas être remis en stock.`);
   // Le client garde la pièce : on n'a rien à renvoyer au fournisseur.
   if (supplier && !returnRequired) throw httpError(400, `« ${name} » : le client garde le produit, rien à envoyer au SAV fournisseur.`);
   if (supplier && !d.supplierId) throw httpError(400, `« ${name} » : choisir le fournisseur.`);

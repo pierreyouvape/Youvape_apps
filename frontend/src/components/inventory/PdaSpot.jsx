@@ -121,7 +121,7 @@ export function SpotHome({ token, inventory, onChange, onOpenPass, showFlash, on
                   background: p.errors ? C.redL : p.sending ? C.blueL : C.greenL,
                   color: p.errors ? C.red : p.sending ? C.blue : C.green,
                 }}>
-                  {p.errors ? `${p.errors} erreur(s) BMS` : p.sending ? 'Envoi BMS…' : 'Envoyé'}
+                  {p.errors ? `${p.errors} erreur(s)` : p.sending ? 'Envoi…' : 'Envoyé'}
                 </span>
               </button>
             ))}
@@ -148,10 +148,10 @@ const Badge = ({ color, bg, children }) => (
 );
 
 const PUSH = {
-  queued: ['Envoi BMS…', C.blue, C.blueL],
-  sending: ['Envoi BMS…', C.blue, C.blueL],
+  queued: ['Envoi…', C.blue, C.blueL],
+  sending: ['Envoi…', C.blue, C.blueL],
   sent: ['Envoyé', C.green, C.greenL],
-  error: ['Erreur BMS', C.red, C.redL],
+  error: ['Erreur', C.red, C.redL],
   ignored: ['Laissé tombé', C.greyT, C.grey],
 };
 
@@ -187,7 +187,7 @@ function LineQty({ l }) {
     return (
       <div style={{ textAlign: 'right', minWidth: 56 }}>
         <div style={{ fontSize: 30, fontWeight: 900, color: l.qty === 0 ? C.red : C.dark }}>{l.qty}</div>
-        {changed && <div style={{ fontSize: 12, color: C.greyT }}>BMS {l.shownQty}</div>}
+        {changed && <div style={{ fontSize: 12, color: C.greyT }}>Stock {l.shownQty}</div>}
       </div>
     );
   }
@@ -308,7 +308,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
     try {
       const r = await api(token).post(`/spot-passes/${passId}/validate`);
       beep(true);
-      showFlash('ok', `${r.location} validé : ${r.queued} ligne(s) envoyée(s) à BMS.`);
+      showFlash('ok', `${r.location} validé : ${r.queued} ligne(s) enregistrée(s).`);
       onDone();
     } catch (err) {
       if (err.response?.data?.code !== 'UNSEEN') throw err;
@@ -338,7 +338,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
             {pass.status === 'counting' && `${seen} / ${expected.length} vus`}
             {pass.status === 'validated' && `Validé par ${pass.validatedBy} à ${fmtTime(pass.validatedAt)}`}
             {pass.status === 'abandoned' && 'Abandonné'}
-            {reading && ` · lecture BMS (${pass.reading})…`}
+            {reading && ` · lecture du stock (${pass.reading})…`}
           </div>
         </div>
         {pass.canCount && (
@@ -395,7 +395,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
                 {l.lockedBy && <Badge color={C.greyT} bg={C.greyB}>Inventaire « {l.lockedBy} »</Badge>}
                 {l.refError && <Badge color={C.red} bg={C.redL}>{l.refError}</Badge>}
                 {!l.added && l.bmsLocation && l.bmsLocation !== pass.location && (
-                  <Badge color={C.amber} bg={C.amberL}>BMS : {l.bmsLocation}</Badge>
+                  <Badge color={C.amber} bg={C.amberL}>Rangé : {l.bmsLocation}</Badge>
                 )}
                 {push && <Badge color={push[1]} bg={push[2]}>{push[0]}</Badge>}
               </div>
@@ -409,7 +409,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
       {pass.canCount && (
         <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, padding: 12, background: C.white, borderTop: `1px solid ${C.greyB}`, zIndex: 20 }}>
           <button onClick={validate} disabled={reading} style={{ ...bigBtn(reading ? C.greyB : C.green, reading ? C.greyT : C.white), width: '100%', fontSize: 19 }}>
-            {reading ? 'Lecture du stock BMS…' : `Valider l'emplacement${unseen.length ? ` (${unseen.length} pas vu${unseen.length > 1 ? 's' : ''})` : ''}`}
+            {reading ? 'Lecture du stock…' : `Valider l'emplacement${unseen.length ? ` (${unseen.length} pas vu${unseen.length > 1 ? 's' : ''})` : ''}`}
           </button>
         </div>
       )}
@@ -417,7 +417,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
       {edit && (
         <QtySheet
           title={edit.name}
-          subtitle={`${edit.sku}${edit.shownQty != null ? ` · BMS : ${edit.shownQty}` : ''}`}
+          subtitle={`${edit.sku}${edit.shownQty != null ? ` · Stock : ${edit.shownQty}` : ''}`}
           initial={edit.qty ?? edit.shownQty}
           onSave={(n) => saveQty(edit, n)}
           onClose={() => setEdit(null)}
@@ -458,7 +458,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
               <div style={{ fontWeight: 800, fontSize: 16 }}>{ask.product.name}</div>
               <div style={{ fontSize: 13, color: C.greyT }}>{ask.product.sku}</div>
               <div style={{ fontSize: 14, fontWeight: 700, color: C.amber, marginTop: 2 }}>
-                {ask.product.location ? `Rangé en ${ask.product.location} dans BMS` : 'Sans emplacement dans BMS'}
+                {ask.product.location ? `Rangé en ${ask.product.location}` : 'Sans emplacement'}
               </div>
             </div>
           </div>
@@ -503,7 +503,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
                     <Photo url={l.imageUrl} size={48} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 800, fontSize: 15 }}>{l.name}</div>
-                      <div style={{ fontSize: 13, color: C.greyT }}>{l.sku} · BMS : {l.shownQty}</div>
+                      <div style={{ fontSize: 13, color: C.greyT }}>{l.sku} · Stock : {l.shownQty}</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
@@ -523,7 +523,7 @@ export function SpotPassScreen({ token, passId, onDone, showFlash, onScanRef, on
 
       {ask?.kind === 'abandon' && (
         <Sheet title="Abandonner l'emplacement" onClose={() => setAsk(null)}>
-          <p style={{ fontSize: 16, marginTop: 0 }}>Rien ne sera envoyé à BMS. L'emplacement pourra être recompté.</p>
+          <p style={{ fontSize: 16, marginTop: 0 }}>Rien ne sera enregistré. L'emplacement pourra être recompté.</p>
           <button onClick={abandon} style={{ ...bigBtn(C.red), width: '100%', fontSize: 19 }}>Abandonner</button>
         </Sheet>
       )}
