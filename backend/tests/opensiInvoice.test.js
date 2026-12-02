@@ -147,6 +147,27 @@ test('le mode de règlement est repris tel qu\'imprimé, même tronqué', () => 
   assert.strictEqual(lvp.statedPaymentMethod, 'Paiement par carte bancai');
 });
 
+/* ─── LVP — F2612296125, désignation coupée par un saut de page ──────────── */
+
+const lvpPage = parseInvoice(fixture('lvp-F2612296125.txt'));
+
+console.log('\nLVP — facture F2612296125 (désignation à cheval sur deux pages)');
+
+test('les 39 lignes sont lues et retombent sur le total imprimé', () => {
+  assert.strictEqual(lvpPage.lines.filter((l) => l.kind === 'product').length, 39);
+  assert.deepStrictEqual(lvpPage.warnings, []);
+});
+
+test('la fin de désignation en haut de page ne devient pas une référence', () => {
+  // « Cherry Watermelon Freeze) » ouvre la page 2 : elle devenait la réf
+  // « Cherry » du FNV-ROSE-50.
+  assert.ok(!byRef(lvpPage, 'Cherry'), 'réf « Cherry » encore lue');
+  const rose = byRef(lvpPage, 'FNV-ROSE-50');
+  assert.ok(rose);
+  assert.strictEqual(rose.qty, 18);
+  assert.ok(byRef(lvpPage, 'JNR-42K0-CICW').label.endsWith('Cherry Ice + Cherry Watermelon Freeze)'));
+});
+
 /* ─── GFC — F2511358971, facture entière avec code-barres et remise ──────── */
 
 const gfc = parseInvoice(fixture('gfc-F2511358971.txt'));

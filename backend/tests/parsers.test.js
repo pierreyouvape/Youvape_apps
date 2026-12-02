@@ -425,6 +425,7 @@ console.log('Contrôle croisé import ↔ facture');
     ['lips-FAC-2026-04162.txt', 'lipsParser', 'lipsInvoice'],
     ['lips-FAC-2026-04474.txt', 'lipsParser', 'lipsInvoice'],
     ['lvp-F2511243065.txt', 'lvpParser', 'opensiInvoice'],
+    ['lvp-F2612296125.txt', 'lvpParser', 'opensiInvoice'],
     ['mgvape-MD035105.txt', 'mgvapeParser', 'prestashopInvoice'],
     ['pulp-FA165024.txt', 'pulpParser', 'prestashopInvoice'],
     ['revolute-FA020464.txt', 'revoluteParser', 'prestashopInvoice'],
@@ -700,6 +701,37 @@ test('un tarif retenu sur une facture fait autorité, dans les deux sens', () =>
   });
   assert.strictEqual(sansDrapeau.unitPrice, 1.29);
 });
+
+console.log('LVP — facture OpenSi, désignation coupée par un saut de page');
+{
+  const lvp = require('../src/parsers/lvpParser');
+  // F2612296125 (02/12/2026) : « Cherry Watermelon Freeze) », fin de la
+  // désignation du JNR-42K0-CICW, ouvre la page 2. Elle devenait la réf
+  // « Cherry » du FNV-ROSE-50, qui ne retrouvait plus son produit.
+  const parsed = lvp.parse(fixture('lvp-F2612296125.txt'));
+  const bySku = (sku) => parsed.items.find(i => i.supplier_sku === sku);
+
+  test('LVP F2612296125 : 39 lignes, somme = Montant HT imprimé (2418,63 €)', () => {
+    assert.strictEqual(parsed.items.length, 39);
+    assert.strictEqual(sumLines(parsed.items), 2418.63);
+  });
+  test('LVP F2612296125 : la 1re ligne de la page 2 garde sa réf', () => {
+    assert.ok(!bySku('Cherry'), 'réf « Cherry » encore lue');
+    const rose = bySku('FNV-ROSE-50');
+    assert.ok(rose);
+    assert.strictEqual(rose.qty_ordered, 18);
+    assert.strictEqual(rose.designation, 'Rose 50ml - Fake N Vape (Nicotine : 0mg)');
+  });
+  test('LVP F2612296125 : la fin de désignation revient à son article', () => {
+    assert.ok(bySku('JNR-42K0-CICW').designation.endsWith('Cherry Ice + Cherry Watermelon Freeze)'));
+  });
+  test('LVP F2612296125 : les montants ne restent pas au milieu de la désignation', () => {
+    assert.ok(bySku('JNR-42K0-BRFC').designation.endsWith('Blueberry Raspberry Cherry + Fizzy Cherry Cola)'));
+  });
+  test('LVP F2612296125 : aucune ligne du document laissée de côté', () => {
+    assert.deepStrictEqual(findUnparsedRows(fixture('lvp-F2612296125.txt'), parsed.items), []);
+  });
+}
 
 console.log('LCA — facture OpenSi (Rist. % / PU Net HT)');
 {

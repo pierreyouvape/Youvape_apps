@@ -265,6 +265,11 @@ function parseInvoice(text) {
   // La parenthèse ouverte et non refermée le trahit : c'est un signe qui se
   // vérifie, pas une devinette sur la casse ou la ponctuation.
   let attenteFermeture = false;
+  // La fin de désignation peut aussi passer EN HAUT DE LA PAGE SUIVANTE. Facture
+  // LVP F2612296125 : « Cherry Watermelon Freeze) » ouvre la page 2, juste sous
+  // l'en-tête de colonnes, et devenait la référence « Cherry » du FNV-ROSE-50.
+  // Pied et en-tête de page sont mis de côté, et l'attente reprend au tableau.
+  let attenteApresSautDePage = false;
   // Vrai juste après l'émission d'un article : la ligne suivante peut encore
   // lui appartenir (cf. ATTRIBUT_DECLINAISON).
   let articleEmis = false;
@@ -273,8 +278,16 @@ function parseInvoice(text) {
     if (!line.trim()) continue;
     if (isNoise(line)) {
       buffer = '';
-      attenteFermeture = false;
       articleEmis = false;
+      if (attenteApresSautDePage && /^Référence\s+Désignation/i.test(line.trim())) {
+        attenteApresSautDePage = false;
+        attenteFermeture = true;
+      } else if (attenteFermeture && !/^Sous-total HT\s+[\d  .,]+$/i.test(line.trim())) {
+        // Le report « Sous-total HT 1 857.00 » (sans deux-points) suit l'en-tête de
+        // colonnes : il ne doit pas annuler l'attente qui vient d'y reprendre.
+        attenteFermeture = false;
+        attenteApresSautDePage = true;
+      }
       continue;
     }
 
@@ -368,6 +381,7 @@ function parseInvoice(text) {
     });
     buffer = '';
     articleEmis = true;
+    attenteApresSautDePage = false;
     // Parenthèse ouverte et jamais refermée : la désignation continue à la ligne
     // suivante, au-delà des montants.
     const ouvertes = (label || '').split('(').length - 1;

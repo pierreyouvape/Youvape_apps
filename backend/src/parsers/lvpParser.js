@@ -363,13 +363,25 @@ function parseFacture(text) {
       // Heuristique plus simple : les trailing lines sont celles qui ne contiennent pas
       // de mots-cles de debut de ref. On regarde si la ligne est "courte et sans ref pattern".
 
+      // Haut de page : la designation du dernier article de la page precedente peut
+      // continuer ici. Facture F2612296125 : « Cherry Watermelon Freeze) » ouvrait la
+      // page 2 et devenait la ref « Cherry » de l'article suivant (FNV-ROSE-50).
+      let pageStartIdx = 0;
+      if (s > 1 && items.length > 0 && priceLineIndices.length > 0) {
+        const previous = items[items.length - 1];
+        while (pageStartIdx < priceLineIndices[0] && isTrailingLine(filteredLines[pageStartIdx])) {
+          previous.designation = `${previous.designation} ${filteredLines[pageStartIdx]}`.trim();
+          pageStartIdx++;
+        }
+      }
+
       for (let p = 0; p < priceLineIndices.length; p++) {
         const priceIdx = priceLineIndices[p];
 
         // Trouver le debut de ce bloc
         let startIdx;
         if (p === 0) {
-          startIdx = 0;
+          startIdx = pageStartIdx;
         } else {
           // Le debut est juste apres les trailing lines du bloc precedent
           // On cherche depuis la ligne apres le prix precedent
@@ -406,6 +418,7 @@ function parseFacture(text) {
         // Variantes : "qty puHT montantHT", "qty puHT rist% montantHT", "codeTVA qty puHT montantHT"
         let qty = null, puHt = null, montantHt = null, rist = 0;
         let matched = false;
+        let numStart = -1, numLength = 0;
 
         // Chercher tous les groupes de nombres entier + XX.XX + XX.XX en fin de bloc
         // On teste les combinaisons possibles en prenant le dernier match valide
@@ -420,15 +433,18 @@ function parseFacture(text) {
           if (Math.abs(q * pu * (1 - r / 100) - mt) <= 0.02 && q > 0) {
             qty = q; puHt = pu; rist = r; montantHt = mt;
             matched = true;
+            numStart = m.index; numLength = m[0].length;
           }
         }
         if (!matched) continue;
 
         // Texte = bloc sans les nombres de fin (codeTVA? qty puHT rist? montantHT)
+        // Si des trailing lines suivent les montants, on les retire au milieu du bloc :
+        // sinon « Blueberry 5 7.70 38.50 Raspberry Cherry… » restait dans la designation.
         const numSuffix = blockText.match(/(?:\d+\s+)?\d+\s+\d+\.\d{2}(?:\s+\d+\.\d{2})?\s+\d+\.\d{2}\s*$/);
         const fullText = numSuffix
           ? blockText.substring(0, blockText.lastIndexOf(numSuffix[0])).trim()
-          : blockText;
+          : `${blockText.substring(0, numStart)} ${blockText.substring(numStart + numLength)}`.replace(/\s+/g, ' ').trim();
 
         if (!fullText) continue;
 
