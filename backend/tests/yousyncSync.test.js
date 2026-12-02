@@ -240,7 +240,7 @@ const quiet = async (fn) => {
     route('GET yousync/v2/queue', queue([orphanEvent()]));
     route('POST yousync/v2/queue/ack', { success: true });
     const logs = await quiet(() => wcSyncService.poll());
-    assert.ok(logs.some(l => /champ invalide : type$/.test(l)));
+    assert.ok(logs.some(l => l.endsWith(`champ invalide : type (type null, parent ${PARENT})`)));
   });
 
   await test('déclinaison orpheline confirmée par le site : marquée supprimée, acquittée, sans alerte', async () => {
@@ -298,6 +298,29 @@ const quiet = async (fn) => {
     await quiet(() => wcSyncService.poll());
     assert.strictEqual(called(VARIATION_ROUTE).length, 0);
     assert.strictEqual(eventAlerts().length, 1);
+  });
+
+  await test('déclinaison orpheline jamais arrivée chez nous : parent lu dans la fiche, acquittée sans alerte', async () => {
+    nextOrphan();
+    db.products = [];
+    route('GET yousync/v2/queue', queue([orphanEvent()]));
+    route('POST yousync/v2/queue/ack', { success: true });
+    route(VARIATION_ROUTE, httpError(404, { code: 'woocommerce_rest_product_variation_invalid_id' }));
+    await quiet(() => wcSyncService.poll());
+    assert.deepStrictEqual(ack(), [{ acked: [201, 202], failed: [] }]);
+    assert.strictEqual(eventAlerts().length, 0);
+  });
+
+  await test('absent de chez nous et sans parent dans la fiche : le site n\'est pas interrogé', async () => {
+    nextOrphan();
+    db.products = [];
+    const event = orphanEvent();
+    event.data.parent_id = 0;
+    route('GET yousync/v2/queue', queue([event]));
+    route('POST yousync/v2/queue/ack', { success: true });
+    await quiet(() => wcSyncService.poll());
+    assert.strictEqual(called(VARIATION_ROUTE).length, 0);
+    assert.strictEqual(ack()[0].failed.length, 1);
   });
 
   await test('les clés WC ne partent pas vers un autre site que celui synchronisé', async () => {

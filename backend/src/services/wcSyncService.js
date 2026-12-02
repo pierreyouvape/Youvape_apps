@@ -127,14 +127,21 @@ const ackCode = (err) => (err.code ? `DB_${err.code}` : 'PROCESSING_ERROR');
  */
 const ORPHAN_VARIATION_CODE = 'woocommerce_rest_product_variation_invalid_id';
 
-const isOrphanVariation = async (wpId) => {
+/*
+ * Une déclinaison jamais arrivée chez nous (créée puis remplacée pendant la même
+ * retouche : 1281947, Puff 4in1 → Puff JNR Rotorin 130k, 02/12/2026) n'a pas de
+ * ligne `products` : son parent est alors lu dans la fiche envoyée par le site.
+ * Une ligne connue fait toujours foi, et seule une déclinaison est interrogée.
+ */
+const isOrphanVariation = async (wpId, payloadParentId) => {
   try {
     const { rows: [product] } = await pool.query(
       'SELECT product_type, wp_parent_id FROM products WHERE wp_product_id = $1 LIMIT 1',
       [wpId],
     );
-    const parentId = Number(product?.wp_parent_id);
-    if (product?.product_type !== 'variation' || !Number.isSafeInteger(parentId) || parentId <= 0) return false;
+    const parentId = Number(product ? product.wp_parent_id : payloadParentId);
+    if (product && product.product_type !== 'variation') return false;
+    if (!Number.isSafeInteger(parentId) || parentId <= 0) return false;
 
     // Les clés WC ne partent que vers le site que yousync synchronise.
     const { rows: [wc] } = await pool.query('SELECT woocommerce_url, consumer_key, consumer_secret FROM rewards_config LIMIT 1');
@@ -378,7 +385,12 @@ const wcSyncService = {
         const invalidField = validateEvent(event, protocol);
         if (invalidField) {
           code = 'INVALID_PAYLOAD';
-          console.error(`🔄 WC Sync: ${label} refusé, champ invalide : ${invalidField}`);
+          // Type et parent d'un produit : de quoi juger une déclinaison orpheline
+          // après coup. Aucune donnée client (une commande n'a pas ces champs).
+          const productHint = event?.type === 'product'
+            ? ` (type ${JSON.stringify(event.data?.type)}, parent ${JSON.stringify(event.data?.parent_id)})`
+            : '';
+          console.error(`🔄 WC Sync: ${label} refusé, champ invalide : ${invalidField}${productHint}`);
         } else {
           try {
             await wcSyncService.processEvent(event, protocol);
@@ -397,7 +409,7 @@ const wcSyncService = {
         // seulement : l'acquittement se fait par identifiants de lignes.
         if (protocol === 'v2' && event?.type === 'product' && isRowId(event.wp_id)
           && Array.isArray(event.ids) && event.ids.length > 0 && event.ids.every(isRowId)
-          && await isOrphanVariation(event.wp_id)) {
+          && await isOrphanVariation(event.wp_id, event.data?.parent_id)) {
           try {
             await inTransaction(client => wcSyncService.processProduct('delete', event.wp_id, null, client));
             processed.push(event);
