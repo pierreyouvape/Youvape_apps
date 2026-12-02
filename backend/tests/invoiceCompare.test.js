@@ -576,7 +576,52 @@ test('la référence affichée reste celle du document', () => {
   assert.strictEqual(keyed.invoiceLines[0].matchKey, keyed.orderLines[0].matchKey);
 });
 
-test('une référence qu\'on ne sait pas résoudre garde la sienne', () => {
+test('une réf. offerte ET payée sur deux lignes se compare en entier à la commande', () => {
+  // LCA F2612427545 (01/12/2026), commande 368613 : « #REF28258 » imprimée deux
+  // fois — 30 lots OFFERTS, puis 30 lots payés 3,8977 € — face à UNE ligne de
+  // 60 lots portant notre SKU (1278027) à 1,50 €. Seule la ligne offerte
+  // trouvait la commande : « Offert −90,00 € » + « Facturé, non commandé
+  // +116,93 € », et « 60 / 30 × 2 » lu comme un conditionnement.
+  const keyed = attachMatchKeys({
+    invoiceLines: [
+      { ref: '#REF28258', label: 'OFFERT - Cartouches VAST Tri-Core par 2 - Vaporesso', qty: 30, lineTotalHt: 0 },
+      { ref: '#REF28258', label: 'Cartouches VAST Tri-Core par 2 - Vaporesso', qty: 30, lineTotalHt: 116.93 },
+    ],
+    orderLines: [{ ref: '1278027', sku: '1278027', qty: 60, price: 1.5 }],
+    refProducts: new Map([['#ref28258', 1830958]]),
+    skuProducts: new Map([['1278027', 1830958]]),
+  });
+  assert.strictEqual(keyed.invoiceLines[0].matchKey, keyed.invoiceLines[1].matchKey);
+  const r = compareInvoiceToOrder({ invoice: { lines: keyed.invoiceLines }, order: { lines: keyed.orderLines } });
+  assert.strictEqual(r.lines.length, 1, r.lines.map((l) => l.verdict).join(', '));
+  const l = r.lines[0];
+  assert.strictEqual(l.verdict, 'price');
+  assert.strictEqual(l.qtyOrdered, 60);
+  assert.strictEqual(l.qtyInvoiced, 60);
+  assert.strictEqual(l.packFactor, null);
+  assert.ok(close(l.netGap, 26.93), `écart ${l.netGap}`);
+  assert.strictEqual(l.freeQty, 30);
+  assert.strictEqual(l.paidQty, 30);
+
+  // La commande prend le coût moyen, la réf. le prix des lots payés.
+  const [t] = listTariffUpdates(r);
+  assert.strictEqual(t.realPrice, 1.9488);
+  assert.strictEqual(t.refPrice, 3.8977);
+  const [row] = listControlRows(r);
+  assert.ok(/30 offerts pour 30 payés/.test(row.action), row.action);
+});
+
+test('une ligne entièrement payée ne porte aucun prix de réf. à part', () => {
+  const r = compareInvoiceToOrder({
+    invoice: { lines: [{ ref: 'A', qty: 10, lineTotalHt: 12 }] },
+    order: { lines: [{ ref: 'A', qty: 10, price: 1 }] },
+  });
+  const [t] = listTariffUpdates(r);
+  assert.strictEqual(t.refPrice, undefined);
+  assert.strictEqual(r.lines[0].freeQty, undefined);
+});
+
+test('une réf. qu\'on ne sait pas résoudre garde la sienne', () => {
   const keyed = attachMatchKeys({
     invoiceLines: [{ ref: 'INCONNUE-1', qty: 1, lineTotalHt: 10 }],
     orderLines: [{ ref: 'INCONNUE-1', qty: 1, price: 10 }],

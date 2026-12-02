@@ -46,14 +46,30 @@ function attachMatchKeys({ invoiceLines = [], orderLines = [], refProducts = new
 
   // 2. À défaut, par le produit — le cas des 611 lignes de commande (3 %) qui
   //    portent le SKU interne faute de référence fournisseur dans BMS.
+  //
+  //    UNE MÊME RÉFÉRENCE SUR PLUSIEURS LIGNES DE FACTURE PREND UNE SEULE CLÉ.
+  //    Facture LCA F2612427545 : « #REF28258 » imprimée deux fois, 30 lots
+  //    OFFERTS puis 30 lots payés, face à UNE ligne de commande de 60 portant
+  //    notre SKU (1278027). Seule la première ligne trouvait la commande ; la
+  //    seconde, la ligne commandée étant déjà prise, ressortait « facturé, non
+  //    commandé » (+116,93 €) et l'offerte « commandé mais offert » (−90 €).
+  //    Les lignes d'une même réf. se comparent ENSEMBLE à la commande (cf.
+  //    groupByRef) : elles doivent donc partager la clé de la première.
   const orphelinsCommande = order.filter((l) => !refsFacture.has(norm(l.ref)) && l.productId);
+  const cleDeLaRef = new Map();
   for (const inv of invoice) {
     if (refsCommande.has(norm(inv.ref)) || !inv.productId) continue;
+    const dejaVue = cleDeLaRef.get(norm(inv.ref));
+    if (dejaVue) {
+      inv.matchKey = dejaVue;
+      continue;
+    }
     const cible = orphelinsCommande.find((o) => o.productId === inv.productId && !o.matchKey);
     if (!cible) continue;
     const cle = `#produit-${inv.productId}`;
     inv.matchKey = cle;
     cible.matchKey = cle;
+    cleDeLaRef.set(norm(inv.ref), cle);
   }
 
   pairLeftoversByAmount(invoice, order);

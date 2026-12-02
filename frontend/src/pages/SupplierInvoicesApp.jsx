@@ -880,6 +880,8 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
         ref: t.ref, invoiceRef: t.invoiceRef, productId: t.productId, realPrice: t.realPrice, packQty: t.packQty,
         // Payé dans un pack du fournisseur : la commande seule, pas le tarif de la réf.
         orderLineOnly: t.orderLineOnly,
+        // Une partie offerte : la réf. prend le prix des pièces payées, pas le coût moyen.
+        refPrice: t.refPrice,
       })),
     });
     setPerLine((p) => {
@@ -935,7 +937,8 @@ function ControlTable({ rows, supplierId, orderId, orderReceived, mobile, onAppl
     if (!confirmeSiRecue()) return;
     setPerLine((p) => ({ ...p, [t.ref]: 'busy' }));
     try {
-      await envoyer([{ ...t, realPrice: Math.round(saisi * 10000) / 10000 }], 'negotiated');
+      // Le négocié vaut pour la réf. ET la commande : pas de prix de réf. à part.
+      await envoyer([{ ...t, realPrice: Math.round(saisi * 10000) / 10000, refPrice: undefined }], 'negotiated');
       setNegocie((n) => { const c = { ...n }; delete c[t.ref]; return c; });
     } catch (e) { setPerLine((p) => ({ ...p, [t.ref]: e.response?.data?.error || e.message })); }
   };

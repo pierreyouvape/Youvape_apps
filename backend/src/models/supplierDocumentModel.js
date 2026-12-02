@@ -844,7 +844,11 @@ async function alignTariffs(supplierId, tariffs, db = pool) {
 
     const bmsPack = Number(t.packQty) || 1;
     const refPack = Number(ref.pack_qty) || 1;
-    const prixPack = (Number(t.realPrice) || 0) * (refPack / bmsPack);
+    // Une partie de la ligne OFFERTE (LCA F2612427545 : 30 lots offerts pour 30
+    // payés) : la commande prend le coût moyen (`realPrice`), la réf. le prix
+    // des pièces payées (`refPrice`), celui que la prochaine commande paiera.
+    const prixRef = Number(t.refPrice) > 0 ? Number(t.refPrice) : Number(t.realPrice);
+    const prixPack = (prixRef || 0) * (refPack / bmsPack);
 
     // Un article OFFERT (verdict « offered ») coûte 0 € sur CE lot, pas pour
     // toujours : le tarif de la réf. reste celui que la prochaine commande

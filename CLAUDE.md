@@ -180,6 +180,11 @@ Trois chiffres par ligne, et il ne faut jamais les confondre (`utils/invoiceComp
   **L'import PDF d'une commande découpe aussi le pack** (`pdfImportModel.explodeKitItems`,
   10/11/2026, LIPS `BADBUNNIZ-PACK-GOLDXL-00`) : la commande porte les réfs des composants,
   celles que le contrôle de facture comparera.
+- **Une réf. en partie OFFERTE** (02/12/2026, LCA F2612427545 : `#REF28258` 30 lots « OFFERT » + 30 lots payés
+  3,8977 €, contre UNE ligne de commande de 60 sous notre SKU) : toutes les lignes de facture d'une même réf.
+  partagent la clé d'appariement (`invoiceMatching`), sinon seule la 1re trouvait la commande. La ligne porte
+  `freeQty` / `paidQty` ; « Appliquer » met la **commande au coût moyen** (`realPrice`, 1,9488 €, FIFO) et la
+  **réf. au prix des pièces payées** (`refPrice`, 3,8977 €), celui de la prochaine commande hors offre.
 
 ### Commandes d'achat : la sémantique BMS (vérifiée le 29/09/2026)
 

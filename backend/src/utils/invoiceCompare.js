@@ -103,9 +103,15 @@ function groupByRef(lines) {
   for (const line of lines) {
     const key = matchKeyOf(line);
     if (!map.has(key)) {
-      map.set(key, { ref: line.ref, label: line.label || null, productId: line.productId || null, qty: 0, total: 0, parts: 0, ownParts: 0, ownQty: 0, ownTotal: 0, otherDocs: [], kits: [] });
+      map.set(key, { ref: line.ref, label: line.label || null, productId: line.productId || null, qty: 0, total: 0, freeQty: 0, parts: 0, ownParts: 0, ownQty: 0, ownTotal: 0, otherDocs: [], kits: [] });
     }
     const g = map.get(key);
+    // Pièces OFFERTES à côté de pièces payées (LCA F2612427545 : 30 lots
+    // « OFFERT » + 30 lots payés de la même réf.). Le prix moyen est le coût de
+    // CE lot ; le prix des seules pièces payées reste le tarif de la réf.
+    if ((Number(line.qty) || 0) > 0 && Math.abs(Number(line.lineTotalHt) || 0) < 0.005) {
+      g.freeQty += Number(line.qty) || 0;
+    }
     // Pièces arrivées par un pack découpé (cf. invoiceKits) : à dire sur la ligne.
     if (line.kit) {
       const k = g.kits.find((x) => x.ref === line.kit.ref);
@@ -500,6 +506,10 @@ function compareInvoiceToOrder({ invoice, order, options = {} }) {
       // le prix payé est celui de l'offre, pas le tarif de l'article seul.
       fromKit: inv.kits.length > 0 || undefined,
       kitNote: kitNoteOf(inv.kits) || undefined,
+      // Une partie offerte, une partie payée : `invoicedUnitPrice` est le coût
+      // moyen du lot, `paidQty` dit sur combien de pièces se lit le prix payé.
+      freeQty: inv.freeQty > 0 && invoicedTotal > 0 ? inv.freeQty : undefined,
+      paidQty: inv.freeQty > 0 && invoicedTotal > 0 ? inv.qty - inv.freeQty : undefined,
     });
     // ENTIÈREMENT sur une autre facture : rien à traiter ici, c'est l'autre
     // document qui porte la ligne (et son éventuel écart de tarif).
@@ -1071,6 +1081,31 @@ function prixPiece(n) {
   return `${v.toFixed(auMillieme ? 3 : 2).replace('.', ',')} €`;
 }
 
+/**
+ * Le prix des seules pièces PAYÉES d'une ligne dont une partie est offerte,
+ * remise de pied comprise, dans l'unité de la commande. Null si la ligne n'a
+ * pas de partie offerte (ou se lit au carton, ou vient d'un pack fournisseur :
+ * ces deux-là ont leur propre règle).
+ */
+function paidUnitCost(l) {
+  if (!(l && l.freeQty > 0 && l.paidQty > 0) || l.unitMismatch || l.fromKit) return null;
+  return (l.invoicedTotal - (l.discountShare || 0)) / l.paidQty;
+}
+
+/**
+ * LCA F2612427545 : 60 lots de cartouches VAST commandés, facturés 30 offerts
+ * + 30 payés 3,8977 €. Le lot revient à 1,9488 € — c'est le coût de CETTE
+ * commande (FIFO) — mais la prochaine commande, sans l'offre, coûtera 3,8977 € :
+ * c'est lui le tarif de la réf.
+ */
+function freePartAction(l) {
+  const paye = paidUnitCost(l);
+  if (paye === null || l.effectiveUnitCost == null) return null;
+  return `${l.freeQty} offert${l.freeQty > 1 ? 's' : ''} pour ${l.paidQty} payé${l.paidQty > 1 ? 's' : ''} : `
+    + `cette commande passe à ${prixPiece(l.effectiveUnitCost)} (coût moyen), `
+    + `le tarif de la réf. au prix payé, ${prixPiece(paye)}`;
+}
+
 function listDifferences(comparison) {
   const lines = (comparison && comparison.lines) || [];
   return lines
@@ -1085,6 +1120,8 @@ function listDifferences(comparison) {
         ? "Périmètre inconnu : non imputée au coût des lignes"
         : (l.fromKit && (l.verdict === 'price' || l.verdict === 'qty_price')
         ? KIT_PRICE_ACTION
+        : ((l.verdict === 'price' || l.verdict === 'qty_price') && freePartAction(l)
+        ? freePartAction(l)
         // Un carton contre des pièces, PLUS une hausse de tarif : dire à quelle
         // unité l'écart se lit, sinon « 4,50 € commandé » en face de
         // « 25,96 € facturé » reste illisible. Le bouton de tarif, lui, écrit le
@@ -1097,7 +1134,7 @@ function listDifferences(comparison) {
           : (l.unitMismatch
           ? `Vendu par ${l.packFactor} : ${prixPiece(l.piecePriceInvoiced)} la pièce facturée `
             + `contre ${prixPiece(l.piecePriceExpected)} commandée — réclamer l'écart, ou aligner le tarif s'il a changé`
-          : ((DIFFERENCE_KINDS[l.verdict] || {}).action || null)))),
+          : ((DIFFERENCE_KINDS[l.verdict] || {}).action || null))))),
     }))
     .sort((a, b) => {
       const ra = (DIFFERENCE_KINDS[a.verdict] || {}).rank || 99;
@@ -1159,6 +1196,7 @@ function listTariffUpdates(comparison, options = {}) {
       && Math.abs(coutCommande(l) - l.expectedUnitPrice) > seuil)
     .map((l) => {
       const cout = coutCommande(l);
+      const paye = paidUnitCost(l);
       return {
         ref: l.ref,
         invoiceRef: l.invoiceRef || null,
@@ -1179,6 +1217,12 @@ function listTariffUpdates(comparison, options = {}) {
         // Payé au prix d'un pack (cf. invoiceKits) : ce coût vaut pour CE lot,
         // jamais comme tarif de la réf. vendue seule.
         orderLineOnly: l.fromKit ? true : undefined,
+        // Une partie offerte : `realPrice` (coût moyen) va à la ligne de
+        // commande, `refPrice` (prix des pièces payées) au tarif de la réf. —
+        // sans quoi la prochaine commande, hors offre, partirait au prix moyen.
+        refPrice: paye !== null ? Math.round(paye * 10000) / 10000 : undefined,
+        freeQty: paye !== null ? l.freeQty : undefined,
+        paidQty: paye !== null ? l.paidQty : undefined,
       };
     })
     .sort((a, b) => Math.abs(b.delta * b.qty) - Math.abs(a.delta * a.qty));
@@ -1223,7 +1267,7 @@ function listControlRows(comparison) {
       kindLabel: DIFFERENCE_KINDS.price.label,
       action: l.fromKit
         ? KIT_PRICE_ACTION
-        : (netGap > 0
+        : freePartAction(l) || (netGap > 0
           ? DIFFERENCE_KINDS.price.action
           : 'Tarif à retenir : cette ligne a coûté moins que la commande'),
       fromKit: l.fromKit,

@@ -242,6 +242,22 @@ console.log('\nAppliquer un tarif à la commande');
     assert.strictEqual(r.applied[0].offered, undefined);
   });
 
+  await test('une partie offerte : la commande au coût moyen, la réf. au prix payé', async () => {
+    // LCA F2612427545 : 60 lots commandés à 1,50 €, 30 offerts + 30 payés 3,8977 €.
+    // Le lot revient à 1,9488 € (FIFO) ; la prochaine commande, hors offre, 3,8977 €.
+    const db = fakeDb({
+      order: commande,
+      refs: [{ id: 4947, supplier_sku: '#REF28258', pack_qty: 1, pack_price: 1.5 }],
+      items: [{ id: 230006, supplier_sku: '1278027', unit_price: 1.5, units_per_qty: 1, discount_percent: 0 }],
+    });
+    const r = await supplierDocumentModel.applyTariffs(
+      7, 9342, [{ ref: '1278027', invoiceRef: '#REF28258', realPrice: 1.9488, refPrice: 3.8977, packQty: 1 }], db,
+    );
+    assert.strictEqual(db.ecrites.find((e) => e.table === 'supplier_refs').packPrice, 3.8977);
+    assert.strictEqual(db.ecrites.find((e) => e.table === 'purchase_order_items').unitPrice, 1.9488);
+    assert.strictEqual(r.skipped.length, 0);
+  });
+
   console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} test(s) en échec.`);
   process.exit(failures === 0 ? 0 : 1);
 })();

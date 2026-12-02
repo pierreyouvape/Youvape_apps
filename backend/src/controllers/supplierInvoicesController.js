@@ -620,7 +620,7 @@ async function applyDocumentTariffs(req, res) {
       orderId,
       tarifs.map((t) => ({
         ref: t.ref, invoiceRef: t.invoiceRef, productId: t.productId, realPrice: t.realPrice, packQty: t.packQty,
-        orderLineOnly: t.orderLineOnly,
+        orderLineOnly: t.orderLineOnly, refPrice: t.refPrice,
       })),
     );
 
