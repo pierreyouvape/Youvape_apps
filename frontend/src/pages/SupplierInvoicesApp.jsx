@@ -163,6 +163,7 @@ const VERDICTS = {
   credit: { rank: 8, label: 'Avoir', tone: 'green', action: 'Vient en déduction, rien à réclamer' },
   credited: { rank: 8, label: 'Compensé par avoir', tone: 'green', action: 'Avoir reçu du fournisseur, rien à réclamer' },
   voucher_credited: { rank: 8, label: 'Compensé par bon', tone: 'green', action: 'Bon de réduction promis par le fournisseur, rien à réclamer' },
+  not_received: { rank: 9, label: 'Non livré, non facturé', tone: 'grey', action: 'Rien à payer : reliquat à relancer, ou à solder à la réception' },
   closed: { rank: 9, label: 'Soldé à la réception', tone: 'grey', action: 'Non livré, non facturé : rien à payer' },
   other_invoice: { rank: 9, label: 'Sur une autre facture', tone: 'grey', action: 'Facturé sur une autre facture de la commande : rien à payer ici' },
   packaging: { rank: 9, label: 'Conditionnement', tone: 'grey', action: 'Unités contre packs : même marchandise, même montant' },
@@ -179,7 +180,7 @@ const VERDICTS = {
  * pas, ni l'inverse. Un geste suppose en plus un écart matériel — au-delà du
  * garde-fou d'arrondi.
  */
-const VERDICTS_SANS_GESTE = ['ok', 'free', 'discount', 'voucher', 'rounding', 'packaging', 'closed', 'other_invoice', 'shipping', 'credit', 'credited', 'voucher_credited'];
+const VERDICTS_SANS_GESTE = ['ok', 'free', 'discount', 'voucher', 'rounding', 'packaging', 'closed', 'not_received', 'other_invoice', 'shipping', 'credit', 'credited', 'voucher_credited'];
 const appelleUnGeste = (l) => !!l.verdict && !VERDICTS_SANS_GESTE.includes(l.verdict) && !!l.material;
 
 /**

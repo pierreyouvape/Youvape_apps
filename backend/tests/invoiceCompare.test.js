@@ -1368,6 +1368,43 @@ test('F2610418131 : soldé en partie à la réception, facturé pour le reçu = 
   assert.ok(close(byRef(manque, 'TIRAMISU').gap, -2.13), `manque ${byRef(manque, 'TIRAMISU').gap}`);
 });
 
+test('F2612427732 : non livré et non facturé = rien à payer, pas un manquant', () => {
+  // Précommande LCA 355131 : 140 pièces reçues et facturées, 70 jamais livrées.
+  const r = compareInvoiceToOrder({
+    invoice: { lines: [{ ref: 'RECU', qty: 30, lineTotalHt: 213 }] },
+    order: { lines: [
+      { ref: 'RECU', qty: 30, price: 7.1, receivedQty: 30 },
+      { ref: 'JAMAIS', qty: 30, price: 7.1, receivedQty: 0 },
+      { ref: 'MOITIE', qty: 10, price: 7.1, receivedQty: 5 },
+    ] },
+  });
+  assert.strictEqual(byRef(r, 'JAMAIS').verdict, 'not_received');
+  assert.strictEqual(byRef(r, 'JAMAIS').gap, 0);
+  // Reçue en partie mais pas facturée : elle sera facturée, c'est à surveiller.
+  assert.strictEqual(byRef(r, 'MOITIE').verdict, 'missing_in_invoice');
+  assert.ok(close(r.totals.order, 284), `commande ${r.totals.order}`);
+  assert.ok(close(r.totals.gap, -71), `écart ${r.totals.gap}`);
+  assert.ok(close(r.summary.qtyGap, -71), `manquants ${r.summary.qtyGap}`);
+  // Réception pas commencée : 0 reçu ne prouve rien, la ligne reste un manquant.
+  const avant = compareInvoiceToOrder({
+    invoice: { lines: [{ ref: 'RECU', qty: 30, lineTotalHt: 213 }] },
+    order: { lines: [
+      { ref: 'RECU', qty: 30, price: 7.1, receivedQty: 0 },
+      { ref: 'JAMAIS', qty: 30, price: 7.1, receivedQty: 0 },
+    ] },
+  });
+  assert.strictEqual(byRef(avant, 'JAMAIS').verdict, 'missing_in_invoice');
+  // Facturée sans avoir été livrée : toujours un écart, jamais « non livré ».
+  const facturee = compareInvoiceToOrder({
+    invoice: { lines: [{ ref: 'RECU', qty: 30, lineTotalHt: 213 }, { ref: 'JAMAIS', qty: 30, lineTotalHt: 213 }] },
+    order: { lines: [
+      { ref: 'RECU', qty: 30, price: 7.1, receivedQty: 30 },
+      { ref: 'JAMAIS', qty: 30, price: 7.1, receivedQty: 0 },
+    ] },
+  });
+  assert.notStrictEqual(byRef(facturee, 'JAMAIS').verdict, 'not_received');
+});
+
 test('un tarif garde la réf. de la facture et le produit quand la commande porte notre SKU', () => {
   // F2610418125 : ligne ajoutée après coup dans BMS, réf. = notre SKU. Sans la
   // réf. facture ni le produit, « Appliquer le tarif facturé » n'écrivait rien.

@@ -284,6 +284,20 @@ function compareInvoiceToOrder({ invoice, order, options = {} }) {
   const invoiceByRef = groupByRef(productLines);
   const orderByRef = new Map(orderLines.map((l) => [matchKeyOf(l), l]));
 
+  // La réception a-t-elle commencé ? Sans elle, « 0 reçu » ne dit rien : le
+  // colis peut être sur la table, pas encore scanné. Avec elle, une ligne
+  // restée à 0 reçu n'a pas été livrée. `receivedQty` absent (appelant qui ne
+  // le connaît pas) : on ne présume rien.
+  const receptionStarted = orderLines.some((l) => Number(l.receivedQty) > 0);
+  const nonLivree = (ord) => receptionStarted
+    && ord.receivedQty != null && Number(ord.receivedQty) <= 0;
+  // Non livrée ET non facturée : le fournisseur facture ce qu'il a expédié,
+  // il n'y a rien à payer ni à réclamer. LCA F2612427732 (précommande Gorilla
+  // X 43K 0 mg, 140 pièces livrées sur 210) : les 70 manquantes ressortaient
+  // en « Commandé, non facturé » et en −497 € de manquants, pour une facture
+  // juste. Reliquat encore attendu, ou à solder à la réception.
+  const nonLivreeNonFacturee = (ord) => !invoiceByRef.has(matchKeyOf(ord)) && nonLivree(ord);
+
   const results = [];
 
   // 1. Tout ce qui est facturé, confronté à la commande.
@@ -544,6 +558,26 @@ function compareInvoiceToOrder({ invoice, order, options = {} }) {
         material: false,
         qtyOrdered: 0,
         qtyClosed: qtySol,
+        qtyInvoiced: 0,
+        expectedUnitPrice: Number(ord.price) || 0,
+        invoicedUnitPrice: null,
+        expectedTotal,
+        invoicedTotal: 0,
+        gapQty: 0,
+        gapPrice: 0,
+        gap: 0,
+      });
+      continue;
+    }
+    if (nonLivreeNonFacturee(ord)) {
+      results.push({
+        ref: ord.ref,
+        label: ord.productName || null,
+        verdict: 'not_received',
+        material: false,
+        qtyOrdered: qtyCmd - qtySol,
+        qtyClosed: qtySol > 0 ? qtySol : undefined,
+        qtyReceived: 0,
         qtyInvoiced: 0,
         expectedUnitPrice: Number(ord.price) || 0,
         invoicedUnitPrice: null,
@@ -893,9 +927,11 @@ function compareInvoiceToOrder({ invoice, order, options = {} }) {
   // Une ligne soldée à la réception et non facturée sort aussi de la commande :
   // elle ne sera jamais due.
   // Le soldé à la réception sort aussi du montant commandé : il ne sera jamais dû.
-  const comptees = expectFullOrder
+  // Le non livré non facturé aussi : il n'est pas dû sur cette facture.
+  const comptees = (expectFullOrder
     ? orderLines
-    : orderLines.filter((l) => invoiceByRef.has(matchKeyOf(l)));
+    : orderLines.filter((l) => invoiceByRef.has(matchKeyOf(l))))
+    .filter((l) => !nonLivreeNonFacturee(l));
   const orderTotal = round2(comptees.reduce((s, l) => {
     const q = Number(l.qty) || 0;
     const sol = Math.min(Math.max(Number(l.closedQty) || 0, 0), q);
@@ -919,7 +955,7 @@ function compareInvoiceToOrder({ invoice, order, options = {} }) {
       extrasGap += r.gap;
       continue;
     }
-    if (r.verdict === 'closed') continue;
+    if (r.verdict === 'closed' || r.verdict === 'not_received') continue;
     if (r.verdict === 'other_invoice') {
       otherInvoicesGap += r.gap;   // l'écart éventuel se traite sur l'autre facture
       continue;
@@ -1033,6 +1069,7 @@ function orphanBalance(results, threshold) {
 const DIFFERENCE_KINDS = {
   qty_price:          { rank: 1,  label: 'Quantité et tarif',     action: 'Ajuster la commande et réclamer le tarif' },
   missing_in_invoice: { rank: 2,  label: 'Commandé, non facturé', action: 'Reliquat ou manquant : vérifier la livraison' },
+  not_received:       { rank: 9,  label: 'Non livré, non facturé', action: 'Rien à payer : reliquat à relancer, ou à solder à la réception' },
   closed:             { rank: 9,  label: 'Soldé à la réception',  action: 'Le soldé n\'est ni livré ni facturé : rien à payer en plus' },
   other_invoice:      { rank: 9,  label: 'Sur une autre facture', action: "Facturé sur une autre facture de la commande : rien à payer ici" },
   qty:                { rank: 3,  label: 'Quantité',              action: 'Ajuster la quantité de la commande' },
@@ -1167,7 +1204,7 @@ function listTariffUpdates(comparison, options = {}) {
   // FAC/2026/04474 étaient dans ce cas, sans aucun bouton pour en sortir.
   const seuil = Number.isFinite(options.threshold) ? options.threshold : 0.0005;
   // Un avoir n'est pas un prix d'achat : 3,46 € d'extourne n'est pas le tarif du produit.
-  const hors = ['packaging', 'missing_in_invoice', 'closed', 'other_invoice', 'free', 'not_ordered', 'shipping', 'discount', 'voucher', 'other', 'credit'];
+  const hors = ['packaging', 'missing_in_invoice', 'closed', 'not_received', 'other_invoice', 'free', 'not_ordered', 'shipping', 'discount', 'voucher', 'other', 'credit'];
 
   // Le coût réel EXPRIMÉ DANS L'UNITÉ DE LA COMMANDE BMS — c'est la seule que
   // `packQty`, `alignTariffs` et `applyTariffs` savent convertir.

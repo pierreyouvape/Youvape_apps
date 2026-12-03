@@ -173,7 +173,9 @@ async function loadOrderLines(order, db = pool) {
     `SELECT poi.supplier_sku, p.sku, poi.product_name, poi.qty_ordered, poi.unit_price,
             COALESCE(poi.units_per_qty, 1) AS units_per_qty,
             (${piecesSoldeesSql('poi', 'po')})::numeric
-              / GREATEST(COALESCE(poi.units_per_qty, 1), 1) AS closed_qty
+              / GREATEST(COALESCE(poi.units_per_qty, 1), 1) AS closed_qty,
+            COALESCE(poi.units_received, 0)::numeric
+              / GREATEST(COALESCE(poi.units_per_qty, 1), 1) AS received_qty
        FROM purchase_order_items poi
        JOIN purchase_orders po ON po.id = poi.purchase_order_id
        LEFT JOIN products p ON p.id = poi.product_id
@@ -197,6 +199,9 @@ async function loadOrderLines(order, db = pool) {
       // (orderLifecycleModel.piecesSoldeesSql) : motif de clôture, ou commande
       // Terminée. Déduit de ce que la facture doit porter (cf. invoiceCompare).
       closedQty: Number(r.closed_qty) || 0,
+      // Ce que la réception a compté, dans l'unité de la ligne : une ligne à 0
+      // reçu et non facturée n'est pas un manquant (cf. invoiceCompare, not_received).
+      receivedQty: Number(r.received_qty) || 0,
     })),
   };
 }
@@ -332,7 +337,7 @@ async function analyseInvoice({ buffer, supplierId, orderId = null, documentId =
           AND l.kind = 'product'
           -- Une ligne « soldée » peut porter un montant (16 facturés sur 17,
           -- le 17e soldé) : c'est le montant nul ci-dessous qui l'écarte.
-          AND COALESCE(l.verdict, '') NOT IN ('missing_in_invoice', 'other_invoice')
+          AND COALESCE(l.verdict, '') NOT IN ('missing_in_invoice', 'not_received', 'other_invoice')
           AND (COALESCE(l.qty, 0) <> 0 OR COALESCE(l.line_total_ht, 0) <> 0)
         ORDER BY d.id, l.line_no`,
       [order.id, documentId || null, invoice.number || null],

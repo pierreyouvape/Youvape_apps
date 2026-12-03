@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS supplier_document_lines (
   expected_qty        NUMERIC(12,3),
   expected_unit_price NUMERIC(12,5),
   -- Verdict du moteur (invoiceCompare) : ok, price, qty, qty_price, rounding,
-  -- packaging, not_ordered, free, missing_in_invoice, shipping, discount, other.
+  -- packaging, not_ordered, free, missing_in_invoice, not_received, shipping, discount, other.
   verdict             VARCHAR(24),
   material            BOOLEAN DEFAULT false,
   gap_qty             NUMERIC(12,2) DEFAULT 0,
