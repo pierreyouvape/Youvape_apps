@@ -276,15 +276,21 @@ const run = async () => {
         bms = { skipped: 'BMS coupé, dernier passage en échec' };
       }
       if (bms.notImported) return { bms };
-      // Après la coupure, dans cet ordre et AVANT le réservé : prélèvements des
-      // vagues, remises en rayon, puis reste sorti à l'étiquette (la commande
-      // étiquetée attend sa sortie pour libérer son réservé).
+      // Le réservé ne démarre qu'une fois l'historique repris : sa date de
+      // début doit tomber après le dernier mouvement repris.
+      // Il passe AVANT les prélèvements (03/12/2026) : une commande payée et
+      // prélevée entre deux passages (1282043 : payée 18h25, prélevée 18h29)
+      // n'avait pas encore de réservé quand son prélèvement était traité, le
+      // réservé posé une fraction de seconde après ne tombait plus jamais.
+      // Une commande n'entre dans une vague qu'une fois dans la liste « à
+      // expédier » : son réservé existe donc toujours au moment du prélèvement.
+      // Une commande étiquetée a quitté la liste : le réservé attend sa sortie.
+      const reserved = await syncReservations();
+      // Puis, dans cet ordre : prélèvements des vagues, remises en rayon, reste
+      // sorti à l'étiquette (qui fait tomber le réservé restant).
       const picked = await syncPicking();
       const returned = await syncReturnsToShelf();
       const shipped = await syncShipmentsAfterCut();
-      // Le réservé ne démarre qu'une fois l'historique repris : sa date de
-      // début doit tomber après le dernier mouvement repris.
-      const reserved = await syncReservations();
       return { bms, picked, returned, shipped, reserved };
     } finally {
       await lock.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]);
