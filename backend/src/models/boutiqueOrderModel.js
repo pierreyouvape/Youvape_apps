@@ -416,8 +416,9 @@ async function deleteOrder(orderId, warehouseId) {
  * Modifie une commande ouverte : référence, et lignes = liste complète
  * [{ id?, product_id, qty_ordered, unit_cost }] (sans id = ajout, absente = retrait).
  * Pas pendant une réception : le comptage porte sur les lignes. Une ligne reçue
- * (même en partie) ou présente dans l'historique est figée : ni quantité, ni prix,
- * ni retrait (on la solde à la réception). unit_cost vide sur un ajout = dernier
+ * (même en partie) est figée : ni quantité, ni prix, ni retrait (on la solde à la
+ * réception). Une ligne présente dans l'historique sans pièce reçue se modifie mais
+ * ne se retire pas (son comptage partirait avec). unit_cost vide sur un ajout = dernier
  * coût payé chez ce fournisseur, sinon coût de la fiche.
  */
 async function updateOrder(orderId, warehouseId, { reference, lines }) {
@@ -460,9 +461,10 @@ async function updateOrder(orderId, warehouseId, { reference, lines }) {
         if (!cur) throw httpError(400, `Ligne ${l.id} absente de cette commande`);
         kept.add(cur.id);
         productIds.add(cur.product_id);
-        // Ligne déjà réceptionnée (même en partie, ou soldée par un motif) : figée.
-        // Ses pièces sont entrées dans Nextore à ce prix ; un reste se traite à la réception.
-        if (cur.qty_received > 0 || cur.has_history) {
+        // Ligne dont des pièces sont reçues (même en partie) : figée. Elles sont entrées
+        // dans Nextore à ce prix ; un reste se traite à la réception. Une ligne passée
+        // en réception à 0 (reliquat : S324354, RY4) reste modifiable.
+        if (cur.qty_received > 0) {
           if (qty !== cur.qty_ordered || (cost !== null && cost !== Number(cur.unit_cost))) {
             throw httpError(400, `${cur.name} a déjà été réceptionné : sa ligne ne se modifie plus (un reste se solde à la réception)`);
           }
