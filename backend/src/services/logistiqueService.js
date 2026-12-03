@@ -237,6 +237,22 @@ const request = async (method, path, body) => {
   return data;
 };
 
+/**
+ * Lecture du stock d'un produit ou d'une déclinaison sur le site (wc/v3), avec
+ * la connexion du plugin. Contrôle de nuit journal ↔ site (stockCheckService).
+ * @returns {Promise<?number>} stock_quantity, null si le site ne gère pas le stock
+ */
+const readProductStock = async (wpProductId) => {
+  const { baseUrl, options } = await connection();
+  const { data } = await axios.get(`${baseUrl}/wp-json/wc/v3/products/${Number(wpProductId)}`, options);
+  // Un 200 n'est pas une preuve (page HTML du pare-feu) : on veut la fiche.
+  if (!isObject(data) || Number(data.id) !== Number(wpProductId)) {
+    throw serviceError(`Réponse inattendue du site pour le produit ${wpProductId}.`);
+  }
+  if (!data.manage_stock || data.stock_quantity == null) return null;
+  return Number(data.stock_quantity);
+};
+
 /** @returns {{ installed: false } | { installed: true, status: object }} */
 const getStatus = async () => {
   try {
@@ -341,7 +357,7 @@ const postBatch = async (path, key, lines) => {
 
 module.exports = {
   getStatus, getSettings, updateSettings, getConnection, saveConnection, mergeConnection,
-  getShipPush, saveShipPush, postBatch,
+  getShipPush, saveShipPush, postBatch, readProductStock,
   getToShipStatuses, saveToShipStatuses, cleanToShipStatuses,
   EDITABLE_SETTINGS, PLUGIN_NAMESPACE, DEFAULT_TO_SHIP, FORBIDDEN_STATUSES,
 };

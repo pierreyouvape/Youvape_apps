@@ -1397,6 +1397,7 @@ const setupToShipShadowCron = () => {
 // ==================== JOURNAL DES MOUVEMENTS DE STOCK ====================
 
 let stockJournalCronJob = null;
+let stockCheckCronJob = null;
 
 const setupStockJournalCron = () => {
   if (stockJournalCronJob) {
@@ -1417,6 +1418,15 @@ const setupStockJournalCron = () => {
     }
   }, { timezone: 'Europe/Paris' });
   console.log('Cron journal de stock configure: toutes les 5 min');
+
+  // Contrôle de nuit journal ↔ stock du site (BMS coupé) : 4h30, après la
+  // synchro produits de 3h qui remet notre copie du stock au niveau du site.
+  // Signale par mail, ne corrige rien (stockCheckService).
+  if (stockCheckCronJob) stockCheckCronJob.stop();
+  stockCheckCronJob = cron.schedule('30 4 * * *', async () => {
+    await require('./stockCheckService').run();
+  }, { timezone: 'Europe/Paris' });
+  console.log('Cron contrôle journal ↔ stock du site configure: 4h30');
 };
 
 module.exports = {
