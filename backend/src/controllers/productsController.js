@@ -1006,8 +1006,8 @@ exports.syncBarcodesFromSite = async () => {
     if (!isPlausibleBarcode(r.code)) { skipped++; continue; }
     const res = await pool.query(
       `INSERT INTO product_barcodes (product_id, barcode, type)
-       SELECT $1, $2, 'unit'
-        WHERE NOT EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = $2)
+       SELECT $1, $2::text, 'unit'
+        WHERE NOT EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = $2::text)
        ON CONFLICT (product_id, barcode) DO NOTHING`,
       [r.id, r.code]
     );
