@@ -907,14 +907,15 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
   useEffect(() => {
     axios.get(url, auth).then((res) => {
       const d = res.data;
-      // Une ligne reçue, ou présente dans l'historique, ne se retire pas
+      // Une ligne reçue (même en partie), ou présente dans l'historique, est figée :
+      // ni quantité, ni prix, ni retrait (le serveur le refuse aussi)
       const inHistory = new Set(d.history.flatMap((h) => h.counts.map((c) => c.order_item_id)));
       setData(d);
       setReference(d.order.reference);
       setLines(d.items.map((x) => ({
         id: x.id, product_id: x.product_id, name: x.name, code: x.code, supplier_sku: x.supplier_sku,
         qty_ordered: x.qty_ordered, qty_received: x.qty_received, unit_cost: x.unit_cost,
-        removable: x.qty_received === 0 && !inHistory.has(x.id),
+        locked: x.qty_received > 0 || inHistory.has(x.id),
       })));
     }).catch((e) => setError(e.response?.data?.error || e.message));
   }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -923,7 +924,7 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
   const addProduct = (p) => {
     setAdding(false);
     if (lines.some((l) => l.product_id === p.product_id)) { setError(`${p.name} est déjà sur la commande`); return; }
-    setLines((ls) => [...ls, { product_id: p.product_id, name: p.name, code: p.sku, qty_ordered: 1, qty_received: 0, unit_cost: null, removable: true }]);
+    setLines((ls) => [...ls, { product_id: p.product_id, name: p.name, code: p.sku, qty_ordered: 1, qty_received: 0, unit_cost: null, locked: false }]);
   };
 
   const save = async () => {
@@ -969,22 +970,28 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
         </thead>
         <tbody>
           {lines.map((l, i) => (
-            <tr key={l.id || `new-${l.product_id}`} style={{ background: l.id ? (i % 2 ? '#f8fafc' : '#fff') : '#f0fdf4' }}>
-              <td><div style={{ fontWeight: 500 }}>{l.name}</div><small style={{ color: '#666' }}>{l.code || ''}{!l.id ? ' · ajouté' : ''}</small></td>
+            <tr key={l.id || `new-${l.product_id}`} style={{ background: !l.id ? '#f0fdf4' : l.locked ? '#f3f4f6' : (i % 2 ? '#f8fafc' : '#fff'), color: l.locked ? '#6b7280' : undefined }}
+              title={l.locked ? 'Déjà réceptionnée : la ligne ne se modifie plus (un reste se solde à la réception)' : undefined}>
+              <td><div style={{ fontWeight: 500 }}>{l.name}</div><small style={{ color: '#666' }}>{l.code || ''}{!l.id ? ' · ajouté' : ''}{l.locked ? ' · réceptionnée' : ''}</small></td>
               <td><code style={{ fontSize: 12 }}>{l.supplier_sku || '-'}</code></td>
               <td className="text-right">{fmtInt(l.qty_received)}</td>
               <td className="text-right">
-                <input type="number" className="qty-input" min={l.qty_received} value={l.qty_ordered} onChange={(e) => setLine(i, 'qty_ordered', e.target.value)} />
+                {l.locked ? fmtInt(l.qty_ordered) : (
+                  <input type="number" className="qty-input" min="0" value={l.qty_ordered} onChange={(e) => setLine(i, 'qty_ordered', e.target.value)} />
+                )}
               </td>
               <td className="text-right">
-                <input type="number" className="qty-input" min="0" step="0.0001" style={{ width: 90 }} value={l.unit_cost ?? ''}
-                  placeholder={l.id ? '' : 'auto'} title={l.id ? '' : 'Vide : dernier coût payé chez ce fournisseur'}
-                  onChange={(e) => setLine(i, 'unit_cost', e.target.value === '' ? null : parseFloat(e.target.value))} />
+                {l.locked ? (l.unit_cost != null ? `${l.unit_cost.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).replace(NBSP, ' ')} €` : '-') : (
+                  <input type="number" className="qty-input" min="0" step="0.0001" style={{ width: 90 }} value={l.unit_cost ?? ''}
+                    placeholder={l.id ? '' : 'auto'} title={l.id ? '' : 'Vide : dernier coût payé chez ce fournisseur'}
+                    onChange={(e) => setLine(i, 'unit_cost', e.target.value === '' ? null : parseFloat(e.target.value))} />
+                )}
               </td>
               <td className="text-right">{l.unit_cost != null ? `${((parseInt(l.qty_ordered, 10) || 0) * l.unit_cost).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(NBSP, ' ')} €` : '-'}</td>
               <td className="text-right">
-                <button className="btn btn-secondary btn-sm" disabled={!l.removable} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
-                  title={l.removable ? 'Retirer la ligne' : 'Déjà réceptionnée : soldez-la à la réception'}>Retirer</button>
+                {!l.locked && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} title="Retirer la ligne">Retirer</button>
+                )}
               </td>
             </tr>
           ))}

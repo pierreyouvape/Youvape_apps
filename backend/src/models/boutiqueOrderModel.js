@@ -415,9 +415,9 @@ async function deleteOrder(orderId, warehouseId) {
 /**
  * Modifie une commande ouverte : référence, et lignes = liste complète
  * [{ id?, product_id, qty_ordered, unit_cost }] (sans id = ajout, absente = retrait).
- * Pas pendant une réception : le comptage porte sur les lignes. Une quantité ne
- * descend pas sous le reçu ; une ligne reçue ou présente dans l'historique ne se
- * retire pas (on la solde à la réception). unit_cost vide sur un ajout = dernier
+ * Pas pendant une réception : le comptage porte sur les lignes. Une ligne reçue
+ * (même en partie) ou présente dans l'historique est figée : ni quantité, ni prix,
+ * ni retrait (on la solde à la réception). unit_cost vide sur un ajout = dernier
  * coût payé chez ce fournisseur, sinon coût de la fiche.
  */
 async function updateOrder(orderId, warehouseId, { reference, lines }) {
@@ -458,9 +458,16 @@ async function updateOrder(orderId, warehouseId, { reference, lines }) {
       if (l.id) {
         const cur = byId.get(parseInt(l.id, 10));
         if (!cur) throw httpError(400, `Ligne ${l.id} absente de cette commande`);
-        if (qty < cur.qty_received) throw httpError(400, `${cur.name} : déjà ${cur.qty_received} pièce(s) reçue(s), la quantité ne peut pas descendre en dessous`);
         kept.add(cur.id);
         productIds.add(cur.product_id);
+        // Ligne déjà réceptionnée (même en partie, ou soldée par un motif) : figée.
+        // Ses pièces sont entrées dans Nextore à ce prix ; un reste se traite à la réception.
+        if (cur.qty_received > 0 || cur.has_history) {
+          if (qty !== cur.qty_ordered || (cost !== null && cost !== Number(cur.unit_cost))) {
+            throw httpError(400, `${cur.name} a déjà été réceptionné : sa ligne ne se modifie plus (un reste se solde à la réception)`);
+          }
+          continue;
+        }
         // Quantité changée : la ligne redevient attendue, même si un motif l'avait soldée
         await client.query(
           `UPDATE boutique_order_items
