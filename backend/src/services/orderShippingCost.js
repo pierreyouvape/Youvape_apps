@@ -87,10 +87,12 @@ function chronopostCreditLines(orders, globalCharges) {
 function colissimoLineCosts(invoice, parcels, supplements) {
   const suppl = {};
   for (const s of supplements || []) if (s.tracking) suppl[s.tracking] = (suppl[s.tracking] || 0) + (Number(s.amount_ht) || 0);
-  // La décarbonation n'est que dans le récap global, reportée sur chaque colis à l'analyse
+  // Décarbonation reportée du récap global sur chaque colis à l'analyse : à ajouter seulement
+  // si la ligne du colis ne la porte pas déjà. Le PDF détaillé et le CSV l'ont en colonne,
+  // comprise dans le Total HT du colis (4,37 = 3,90 + 0,44 + 0,03) : l'ajouter la comptait deux fois.
   const decarb = {};
   for (const d of Array.isArray(invoice.parcels_detail) ? invoice.parcels_detail : []) {
-    if (d.tracking && d.decarbonation_unit != null) decarb[d.tracking] = Number(d.decarbonation_unit) || 0;
+    if (d.tracking && d.decarbonation_unit != null && !Number(d.decarbonation)) decarb[d.tracking] = Number(d.decarbonation_unit) || 0;
   }
   return parcels.map(parcel => ({
     id: parcel.id,

@@ -1081,10 +1081,11 @@ async function analyzeColissimoBuffer(buffer) {
   const parsed = parseColissimoPdf(pdfData.text);
   await enrichParcels(parsed.parcels);
   const { parcels, supplements, indemnizations, globalSummary, invoiceNumber, periodStart, periodEnd, accountNumber, format, parcelCount } = parsed;
-  // La "Participation à la décarbonation" (0,05€/colis) n'apparaît que dans le récapitulatif
-  // global, jamais ligne par ligne — on la reporte sur chaque colis pour qu'elle survive
-  // à l'enregistrement/rechargement et puisse être appliquée aux commandes correspondantes.
-  if (globalSummary.decarbonationUnit != null) for (const p of parcels) p.decarbonation_unit = globalSummary.decarbonationUnit;
+  // « Participation à la décarbonation » : reportée du récap global sur les colis dont la ligne
+  // ne la porte pas. Quand elle est en colonne, elle est déjà dans le Total HT du colis.
+  if (globalSummary.decarbonationUnit != null) {
+    for (const p of parcels) if (!p.decarbonation) p.decarbonation_unit = globalSummary.decarbonationUnit;
+  }
   const stats = {
     // Format cible : pas de colis listés, le nombre vient du total des frais de port
     total_parcels: format === 'cible' ? (parcelCount ?? 0) : parcels.length,

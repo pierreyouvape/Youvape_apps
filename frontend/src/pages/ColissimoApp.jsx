@@ -417,7 +417,7 @@ export default function ColissimoApp() {
         return {
           tracking: p.tracking,
           order_id: p.order_id,
-          decarbonation_unit: det.decarbonation_unit ?? null,
+          decarbonation_unit: det.decarbonation ? null : (det.decarbonation_unit ?? null), // déjà dans le Total HT si en colonne
           date: p.date,
           weight_colissimo: p.weight_carrier != null ? parseFloat(p.weight_carrier) : null,
           weight_bdd:       p.weight_bdd    != null ? parseFloat(p.weight_bdd)    : null,

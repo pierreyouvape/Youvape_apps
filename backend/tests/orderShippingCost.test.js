@@ -82,6 +82,13 @@ test('Colissimo : Total HT + suppléments + décarbonation', () => {
   assert.strictEqual(r2(l.cost), 11.58);
 });
 
+test('Colissimo : décarbonation déjà en colonne du colis → pas ajoutée une 2e fois', () => {
+  const inv = { parcels_detail: [{ tracking: 'CI1', decarbonation: 0.03, decarbonation_unit: 0.03 }] };
+  const [l] = colissimoLineCosts(inv, [{ id: 1, tracking: 'CI1', amount_ht: '4.37' }],
+    [{ tracking: 'CI1', amount_ht: '0.15' }]);
+  assert.strictEqual(r2(l.cost), 4.52);
+});
+
 test('Mondial Relay : montant de l\'annexe tel quel', () => {
   const [l] = mondialRelayLineCosts({}, [{ id: 1, tracking: '00623180', amount_ht: '3.07' }]);
   assert.strictEqual(l.cost, 3.07);
