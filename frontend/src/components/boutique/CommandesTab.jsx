@@ -908,16 +908,14 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
     axios.get(url, auth).then((res) => {
       const d = res.data;
       // Une ligne reçue (même en partie) est figée : ni quantité, ni prix, ni retrait
-      // (le serveur le refuse aussi). Passée en réception à 0 (reliquat) : modifiable,
-      // mais elle ne se retire pas (son comptage de l'historique partirait avec).
-      const inHistory = new Set(d.history.flatMap((h) => h.counts.map((c) => c.order_item_id)));
+      // (le serveur le refuse aussi). Sans pièce reçue, même passée en réception à 0
+      // (erreur de saisie), elle se modifie et se retire.
       setData(d);
       setReference(d.order.reference);
       setLines(d.items.map((x) => ({
         id: x.id, product_id: x.product_id, name: x.name, code: x.code, supplier_sku: x.supplier_sku,
         qty_ordered: x.qty_ordered, qty_received: x.qty_received, unit_cost: x.unit_cost,
         locked: x.qty_received > 0,
-        removable: x.qty_received === 0 && !inHistory.has(x.id),
       })));
     }).catch((e) => setError(e.response?.data?.error || e.message));
   }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -926,7 +924,7 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
   const addProduct = (p) => {
     setAdding(false);
     if (lines.some((l) => l.product_id === p.product_id)) { setError(`${p.name} est déjà sur la commande`); return; }
-    setLines((ls) => [...ls, { product_id: p.product_id, name: p.name, code: p.sku, qty_ordered: 1, qty_received: 0, unit_cost: null, locked: false, removable: true }]);
+    setLines((ls) => [...ls, { product_id: p.product_id, name: p.name, code: p.sku, qty_ordered: 1, qty_received: 0, unit_cost: null, locked: false }]);
   };
 
   const save = async () => {
@@ -992,8 +990,7 @@ function EditOrderScreen({ shop, auth, orderId, onBack }) {
               <td className="text-right">{l.unit_cost != null ? `${((parseInt(l.qty_ordered, 10) || 0) * l.unit_cost).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(NBSP, ' ')} €` : '-'}</td>
               <td className="text-right">
                 {!l.locked && (
-                  <button className="btn btn-secondary btn-sm" disabled={!l.removable} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
-                    title={l.removable ? 'Retirer la ligne' : 'Déjà passée en réception : soldez-la à la réception'}>Retirer</button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} title="Retirer la ligne">Retirer</button>
                 )}
               </td>
             </tr>

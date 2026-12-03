@@ -417,8 +417,8 @@ async function deleteOrder(orderId, warehouseId) {
  * [{ id?, product_id, qty_ordered, unit_cost }] (sans id = ajout, absente = retrait).
  * Pas pendant une réception : le comptage porte sur les lignes. Une ligne reçue
  * (même en partie) est figée : ni quantité, ni prix, ni retrait (on la solde à la
- * réception). Une ligne présente dans l'historique sans pièce reçue se modifie mais
- * ne se retire pas (son comptage partirait avec). unit_cost vide sur un ajout = dernier
+ * réception). Sans pièce reçue, elle se modifie et se retire, même passée en
+ * réception à 0 (son comptage à 0 part avec). unit_cost vide sur un ajout = dernier
  * coût payé chez ce fournisseur, sinon coût de la fiche.
  */
 async function updateOrder(orderId, warehouseId, { reference, lines }) {
@@ -439,10 +439,7 @@ async function updateOrder(orderId, warehouseId, { reference, lines }) {
     if (!Array.isArray(lines) || !lines.length) throw httpError(400, 'Une commande garde au moins une ligne');
 
     const { rows: current } = await client.query(
-      `SELECT i.*, EXISTS (SELECT 1 FROM boutique_reception_counts c
-                           JOIN boutique_reception_sessions s ON s.id = c.session_id
-                           WHERE c.order_item_id = i.id AND s.status = 'validated') AS has_history,
-              p.name
+      `SELECT i.*, p.name
        FROM boutique_order_items i JOIN nextore_products p ON p.product_id = i.product_id
        WHERE i.order_id = $1`,
       [order.id]
@@ -503,7 +500,9 @@ async function updateOrder(orderId, warehouseId, { reference, lines }) {
     }
 
     for (const cur of current.filter((c) => !kept.has(c.id))) {
-      if (cur.qty_received > 0 || cur.has_history) {
+      // Sans pièce reçue, elle se retire même passée en réception (erreur de saisie :
+      // S324354, RY4 au lieu des concentrés) ; son comptage à 0 de l'historique part avec.
+      if (cur.qty_received > 0) {
         throw httpError(400, `${cur.name} a déjà été réceptionné : soldez la ligne à la réception au lieu de la retirer`);
       }
       await client.query('DELETE FROM boutique_order_items WHERE id = $1', [cur.id]);
