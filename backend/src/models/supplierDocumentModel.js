@@ -946,6 +946,53 @@ async function alignTariffs(supplierId, tariffs, db = pool) {
  * assumé — le prix payé est le prix payé, même six mois après — mais l'écran
  * prévient avant, et la réponse porte `alreadyReceived` pour qu'il le puisse.
  */
+/**
+ * La réf. du fournisseur manque chez nous, mais la commande sait de quel
+ * produit il s'agit : on la crée avant d'appliquer le tarif.
+ *
+ * LCA F2612427732 : « #REF24367-24374 » (Gorilla X 43K 0 mg Mixed Berries,
+ * notre 1223026-1223034) figurait sur la commande, reliée au produit, mais
+ * jamais dans supplier_refs. « Tout appliquer » passait les neuf autres lignes
+ * et répondait « référence inconnue de ce fournisseur » pour celle-ci.
+ *
+ * Jamais quand la réf. est notre propre SKU (ligne ajoutée après coup dans BMS) :
+ * ce n'est pas une réf. fournisseur, `alignTariffs` la retrouve par le produit.
+ */
+async function creerRefsManquantes(supplierId, orderId, tariffs, db = pool) {
+  for (const t of tariffs || []) {
+    const ref = String(t.invoiceRef || t.ref || '').trim();
+    if (!ref) continue;
+    if (await supplierRefModel.findBySku(supplierId, ref, db)) continue;
+    if (t.ref && t.ref !== ref && await supplierRefModel.findBySku(supplierId, t.ref, db)) continue;
+
+    const { rows } = await db.query(
+      `SELECT DISTINCT poi.product_id, p.sku
+         FROM purchase_order_items poi
+         JOIN products p ON p.id = poi.product_id
+        WHERE poi.purchase_order_id = $1
+          AND poi.product_id IS NOT NULL
+          AND (LOWER(TRIM(poi.supplier_sku)) = LOWER(TRIM($2))
+               OR LOWER(TRIM(poi.supplier_sku)) = LOWER(TRIM($3)))`,
+      [orderId, ref, t.ref || ref],
+    );
+    if (rows.length !== 1) continue;
+    const { product_id: productId, sku } = rows[0];
+    if (sku && String(sku).trim().toLowerCase() === ref.toLowerCase()) continue;
+
+    // Ce produit a déjà une réf. chez ce fournisseur : `alignTariffs` la trouve.
+    const { rows: deja } = await db.query(
+      'SELECT 1 FROM supplier_refs WHERE supplier_id = $1 AND product_id = $2 LIMIT 1',
+      [supplierId, productId],
+    );
+    if (deja.length > 0) continue;
+
+    await supplierRefModel.save({
+      supplierId, productId, supplierSku: ref, packQty: Number(t.packQty) || 1,
+    }, db);
+    if (!(Number(t.productId) > 0)) t.productId = productId;
+  }
+}
+
 async function applyTariffs(supplierId, orderId, tariffs, db = pool) {
   const { rows: commandes } = await db.query(
     `SELECT po.id, po.bms_po_id, po.bms_reference, po.order_number,
@@ -963,6 +1010,7 @@ async function applyTariffs(supplierId, orderId, tariffs, db = pool) {
     throw e;
   }
 
+  await creerRefsManquantes(supplierId, orderId, tariffs, db);
   const { applied, skipped } = await alignTariffs(supplierId, tariffs, db);
   // `alignTariffs` renvoie la référence TELLE QU'ELLE EST EN BASE, pas telle que
   // la facture l'écrit. On rapproche donc comme `supplierRefModel` : minuscules,
