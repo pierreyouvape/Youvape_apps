@@ -29,6 +29,28 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const COUNTED_SQL = `(SELECT COALESCE(sum(c.qty), 0)::int FROM inventory_counts c
                        WHERE c.inventory_id = i.inventory_id AND c.product_id = i.product_id)`;
 
+// Le réservé du journal suit les commandes payées par le cron du journal (5 min) :
+// on le met à jour avant de caler, au plus une fois par minute.
+let journalFreshAt = 0;
+const freshJournal = async () => {
+  if (Date.now() - journalFreshAt < 60000) return;
+  journalFreshAt = Date.now();
+  await require('./stockJournalService').run();
+};
+
+/** Journal calé sur le site après l'écriture ; un échec ne fait jamais échouer l'envoi. */
+const realign = async (r, siteStock, label) => {
+  try {
+    await freshJournal();
+    await require('./stockCheckService').realignJournal({
+      productId: r.product_id, siteStock, label, person: r.user_name || null,
+      comment: 'Inventaire : journal calé sur le stock du site corrigé',
+    });
+  } catch (error) {
+    console.error(`[Inventaire] Journal non calé pour ${r.sku} :`, error.message);
+  }
+};
+
 /** Envoie UN écart. Renvoie { movementId, qty } ; lève en cas d'échec. */
 const pushOne = async (r) => {
   const { gap } = gapOf(r);
@@ -44,11 +66,14 @@ const pushOne = async (r) => {
   const comments = ['Inventaire', r.inventory_name, r.user_name].filter(Boolean).join(' · ').slice(0, 100);
   if (await require('./bmsCut').isCut()) {
     // BMS coupé : l'écart part au stock du site par le plugin (identifiant stable par ligne).
+    // Pas d'inscription directe au journal : il se CALE sur le site juste après
+    // (stockCheckService.realignJournal), sinon un journal déjà en désaccord avec
+    // le site le resterait, dans l'autre sens.
     const out = await require('./siteStock').move({
       sku: r.sku, qty: mv.qty, direction: mv.direction, comment: comments,
       movementId: `inv-${r.id}`, checkPhysical: false,
-      journal: { kind: 'inventaire', label: `Inventaire${r.inventory_name ? ` · ${r.inventory_name}` : ''}`, person: r.user_name || null },
     });
+    await realign(r, out.stockAfter, `Inventaire${r.inventory_name ? ` · ${r.inventory_name}` : ''}`);
     return { movementId: out.ref, qty: gap };
   }
   const bmsProductId = await pdaProductModel.findBmsProductId(r.sku);
@@ -96,7 +121,7 @@ const processQueue = async () => {
       const { rows: [r] } = await pool.query(
         `UPDATE inventory_items i SET push_status = 'sending', push_at = NOW()
           WHERE i.id = $1 AND i.push_status = 'queued'
-          RETURNING i.id, i.sku, i.status, i.recount_qty, i.ref_physical, i.ref_picked, i.decided_by,
+          RETURNING i.id, i.product_id, i.sku, i.status, i.recount_qty, i.ref_physical, i.ref_picked, i.decided_by,
                     ${COUNTED_SQL} AS counted,
                     (SELECT name FROM inventories WHERE id = i.inventory_id) AS inventory_name,
                     (SELECT name FROM users WHERE id = i.decided_by) AS user_name`,
@@ -133,4 +158,4 @@ const kick = () => {
   processQueue().catch(error => console.error('[Inventaire] File des envois BMS :', error.message));
 };
 
-module.exports = { processQueue, kick, COUNTED_SQL };
+module.exports = { processQueue, kick, realign, COUNTED_SQL };

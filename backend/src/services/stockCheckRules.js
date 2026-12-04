@@ -69,22 +69,58 @@ const TDR = `${TD};text-align:right`;
  * @param {string[]} fixed - SKU corrigés depuis le dernier mail
  * @param {string} appUrl
  */
-const buildMail = (gaps, fixed, appUrl) => {
+/** Quantité qui met le journal d'accord avec le site : site − (physique − réservé). */
+const realignQty = (site, physical, reserved) => Math.trunc(Number(site) - (Number(physical) - (Number(reserved) || 0)));
+
+/**
+ * Encadré du haut du mail, à part du texte : l'inventaire ouvert pour ces
+ * produits. `inventory` = { name, added, busy: [{ sku, inventory }], error? } ou null.
+ */
+const inventoryBanner = (inventory) => {
+  if (!inventory) return null;
+  const box = (border, bg, color, title, body) => `<div style="border:3px solid ${border};background:${bg};`
+    + `padding:14px 18px;margin:0 0 24px;font-family:Arial,sans-serif;color:${color}">`
+    + `<div style="font-size:20px;font-weight:bold">${title}</div>`
+    + `<div style="font-size:14px;color:#333;margin-top:6px">${body}</div></div>`;
+  const busy = inventory.busy?.length
+    ? `<br>Déjà dans un inventaire en cours : ${inventory.busy.map(b => `${escapeHtml(b.sku)} (${escapeHtml(b.inventory)})`).join(', ')}.`
+    : '';
+  if (inventory.error) {
+    return box('#c62828', '#fff3f3', '#b71c1c', '⚠️ Inventaire NON créé',
+      `${escapeHtml(inventory.error)}<br>Créez-le à la main dans l'app Inventaire avec ces produits.${busy}`);
+  }
+  if (!inventory.added) {
+    return inventory.busy?.length
+      ? box('#1565c0', '#eef5ff', '#0d47a1', '📋 Produits déjà dans un inventaire en cours', `Les compter là-bas.${busy}`)
+      : null;
+  }
+  const n = inventory.added;
+  return box('#1565c0', '#eef5ff', '#0d47a1',
+    `📋 Inventaire créé : « ${escapeHtml(inventory.name)} »`,
+    `<b>${n} produit${n > 1 ? 's' : ''} à compter au PDA</b> (Inventaire). La validation des écarts `
+    + `dans l'app Inventaire corrige le stock du site.${busy}`);
+};
+
+const buildMail = (gaps, fixed, appUrl, { inventory = null } = {}) => {
+  const banner = inventoryBanner(inventory);
   const fresh = gaps.filter(g => g.isNew).length;
   const subject = `Stock : ${gaps.length} écart${gaps.length > 1 ? 's' : ''} entre le journal et le site`
     + (fresh ? ` (${fresh} nouveau${fresh > 1 ? 'x' : ''})` : '');
   const html = [
+    ...(banner ? [banner] : []),
     '<p>Produits dont le stock du site ne correspond pas au journal de stock de l\'app '
     + '(disponible = physique − réservé). Le stock a bougé <b>en dehors de l\'app</b> : '
     + 'modification à la main dans WooCommerce, remboursement « Restocker » d\'une commande déjà partie, '
-    + 'ou erreur chez nous. Rien n\'est corrigé automatiquement : recompter au PDA.</p>',
+    + 'ou erreur chez nous. Rien n\'est corrigé automatiquement : compter au PDA.</p>',
     '<p style="font-size:12px;color:#666">Écart positif : le site affiche plus que le journal '
     + '(le site risque de vendre des pièces absentes). Négatif : le site affiche moins.</p>',
     `<table style="${TABLE}"><tr><th style="${TH}">Produit</th><th style="${TH}">SKU</th>`
     + `<th style="${TH}">Site</th><th style="${TH}">Journal dispo</th><th style="${TH}">Écart</th>`
     + `<th style="${TH}">Physique / réservé</th><th style="${TH}">Dernier mouvement</th><th style="${TH}"></th></tr>`,
   ];
-  const text = [];
+  const text = inventory?.added
+    ? [`Inventaire créé : « ${inventory.name} », ${inventory.added} produit(s) à compter au PDA. La validation corrige le stock du site.`, '']
+    : [];
   for (const g of gaps) {
     const page = g.wpParentId || g.wpProductId;
     const name = page ? `<a href="${appUrl}/products/${escapeHtml(page)}">${escapeHtml(g.name)}</a>` : escapeHtml(g.name);
@@ -104,4 +140,4 @@ const buildMail = (gaps, fixed, appUrl) => {
   return { subject, html: html.join('\n'), text: text.join('\n') };
 };
 
-module.exports = { compare, markNew, resolved, snapshot, buildMail };
+module.exports = { compare, markNew, resolved, snapshot, buildMail, realignQty };

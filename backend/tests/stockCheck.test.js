@@ -93,6 +93,31 @@ test('mail : un nom de produit ne peut pas injecter de HTML', () => {
   assert.ok(mail.html.includes('/products/7'));
 });
 
+test('mail : encadré de l\'inventaire créé, en tête, et produits déjà engagés ailleurs', () => {
+  const marked = rules.markNew(rules.compare(ROWS), {});
+  const sans = rules.buildMail(marked, [], 'https://app.test');
+  assert.ok(!sans.html.includes('Inventaire créé'));
+  const avec = rules.buildMail(marked, [], 'https://app.test', {
+    inventory: { name: 'Écarts de stock du 05/12/2026', added: 2, busy: [{ sku: '1209632', inventory: 'Inventaire Bases' }] },
+  });
+  assert.ok(avec.html.startsWith('<div') && avec.html.includes('Inventaire créé : « Écarts de stock du 05/12/2026 »'));
+  assert.ok(avec.html.includes('2 produits à compter au PDA') && avec.html.includes('1209632 (Inventaire Bases)'));
+  assert.ok(avec.text.startsWith('Inventaire créé'));
+  const ko = rules.buildMail(marked, [], 'https://app.test', { inventory: { name: 'x', added: 0, busy: [], error: 'boom' } });
+  assert.ok(ko.html.includes('Inventaire NON créé') && ko.html.includes('boom'));
+});
+
+test('recalage du journal sur le site après inventaire (cas réels du 04/12/2026)', () => {
+  // Old Nuts : site 2, journal 0, compté 0 → site corrigé à 0 ; journal déjà à 0 → rien.
+  assert.strictEqual(rules.realignQty(0, 0, 0), 0);
+  // Mixed Berries : site 8, journal 7, compté 8 (aucun écart envoyé) → journal +1.
+  assert.strictEqual(rules.realignQty(8, 7, 0), 1);
+  // Dead Rabbit : site 0, journal 2, compté 0 → journal −2.
+  assert.strictEqual(rules.realignQty(0, 2, 0), -2);
+  // Réservé compris : site 5 disponibles, journal physique 7 dont 2 réservés → d'accord.
+  assert.strictEqual(rules.realignQty(5, 7, 2), 0);
+});
+
 if (failures) {
   console.log(`\n${failures} test(s) en échec`);
   process.exit(1);

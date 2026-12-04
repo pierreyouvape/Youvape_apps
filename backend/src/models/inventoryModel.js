@@ -203,6 +203,57 @@ const create = async ({ name, kind, filters }, userId) => {
   }
 };
 
+/**
+ * Inventaire d'une liste de produits donnée, sans auteur (contrôle de stock de
+ * nuit : `filters.source = 'stock_check'`). Même règle qu'à la main : un produit
+ * déjà engagé dans un inventaire ouvert n'y entre pas.
+ * @returns {Promise<{ id: ?number, added: number, busy: Array<{ productId: number, inventory: string }> }>}
+ */
+const createForProducts = async ({ name, productIds, filters = {} }) => {
+  const ids = [...new Set((productIds || []).map(Number).filter(Number.isInteger))];
+  const { rows: busy } = ids.length
+    ? await pool.query(`SELECT b.product_id, b.name FROM (${BUSY_SQL}) b WHERE b.product_id = ANY($1::int[])`, [ids])
+    : { rows: [] };
+  const busyIds = new Set(busy.map(b => b.product_id));
+  const free = ids.filter(id => !busyIds.has(id));
+  const out = { id: null, added: 0, busy: busy.map(b => ({ productId: b.product_id, inventory: b.name })) };
+  if (!free.length) return out;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: [inv] } = await client.query(
+      `INSERT INTO inventories (name, kind, filters, created_by) VALUES ($1, 'partial', $2, NULL) RETURNING id`,
+      [String(name).slice(0, 120), filters]
+    );
+    const { rowCount } = await client.query(
+      `INSERT INTO inventory_items (inventory_id, product_id, sku, name, expected_location)
+       SELECT $1::int, p.id, p.sku, p.post_title, COALESCE(btrim(p.shelf_location), '')
+         FROM products p
+        WHERE p.id = ANY($2::int[])
+          AND NOT EXISTS (SELECT 1 FROM (${BUSY_SQL}) busy WHERE busy.product_id = p.id)`,
+      [inv.id, free]
+    );
+    if (rowCount === 0) { await client.query('ROLLBACK'); return out; }
+    await client.query(
+      `INSERT INTO inventory_locations (inventory_id, location)
+       SELECT DISTINCT $1::int, expected_location FROM inventory_items WHERE inventory_id = $1::int`,
+      [inv.id]
+    );
+    await client.query(
+      `INSERT INTO inventory_events (inventory_id, user_id, action, qty) VALUES ($1, NULL, 'create', $2)`,
+      [inv.id, rowCount]
+    );
+    await client.query('COMMIT');
+    return { ...out, id: inv.id, added: rowCount };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
 const list = async () => {
   const { rows } = await pool.query(
     `SELECT v.id, v.name, v.kind, v.filters, v.status, v.created_at, v.cancelled_at, u.name AS created_by_name,
@@ -543,9 +594,32 @@ const close = async (inventoryId, userId) => {
     [inventoryId, userId]
   );
   await log(inventoryId, userId, 'close_inventory');
+  await realignClosed(inventoryId);
+};
+
+/**
+ * BMS coupé : à la clôture, le journal de chaque référence comptée se cale sur le
+ * site — y compris celles SANS écart (rien n'est parti, mais le compté a donné
+ * raison au site). Les écarts écartés n'y touchent pas. Ne lève jamais.
+ */
+const realignClosed = async (inventoryId) => {
+  try {
+    if (!(await require('../services/bmsCut').isCut())) return;
+    const { rows } = await pool.query(
+      `SELECT i.id, i.product_id, i.sku, v.name AS inventory_name, u.name AS user_name
+         FROM inventory_items i JOIN inventories v ON v.id = i.inventory_id
+         LEFT JOIN users u ON u.id = v.closed_by
+        WHERE i.inventory_id = $1 AND i.status IN ('counted', 'recounted')
+          AND i.decision IS DISTINCT FROM 'ignore' AND i.product_id IS NOT NULL`,
+      [inventoryId]
+    );
+    for (const r of rows) await inventoryPushService.realign(r, null, `Inventaire · ${r.inventory_name}`);
+  } catch (error) {
+    console.error(`[Inventaire] Journal non calé à la clôture de ${inventoryId} :`, error.message);
+  }
 };
 
 module.exports = {
-  options, preview, create, list, get, releaseLocation, releaseRecount, cancel, log,
+  options, preview, create, createForProducts, list, get, releaseLocation, releaseRecount, cancel, log,
   gaps, sendGaps, retryGaps, ignoreGaps, unignoreGaps, requestRecount, fixLocation, close,
 };

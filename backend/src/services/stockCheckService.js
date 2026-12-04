@@ -2,7 +2,7 @@
  * Contrôle de nuit journal ↔ stock du site (cron 4h30, après la synchro produits
  * de 3h qui remet `products.stock` au niveau du site). Règles : stockCheckRules.js.
  *
- * Ne corrige RIEN : il signale par mail (contact@, SMTP) les produits dont le
+ * Ne corrige RIEN lui-même : il signale par mail (contact@, SMTP) les produits dont le
  * stock du site ne vaut pas « physique − réservé » du journal. Un écart déjà
  * signalé n'est pas renvoyé tant qu'il ne change pas ; le mail dit aussi ceux qui
  * sont revenus à l'équilibre.
@@ -10,6 +10,10 @@
  * Contre les fausses alertes : le journal est mis à jour juste avant, puis
  * chaque produit en écart est RELU EN DIRECT sur le site et dans le journal ;
  * seul l'écart qui tient encore est retenu.
+ *
+ * Il ouvre aussi un inventaire « Écarts de stock du … » avec ces produits (sauf
+ * ceux déjà dans un inventaire ouvert) : on les compte au PDA, et la validation
+ * des écarts corrige le site comme tout inventaire, journal calé dessus.
  *
  * Simulation sans mail ni trace : run({ mail: false, save: false }).
  */
@@ -22,6 +26,8 @@ const GAPS_KEY = 'stock_check_gaps';
 const LAST_RUN_KEY = 'stock_check_last_run';
 const APP_URL = process.env.APP_BASE_URL || 'https://apps.youvape.fr';
 const MAX_LIVE_READS = 200;
+/** Marque des inventaires ouverts par ce contrôle (`inventories.filters.source`). */
+const INVENTORY_SOURCE = 'stock_check';
 
 /**
  * Journal + stock du site (copie locale) par produit. Même calcul que la fiche
@@ -89,6 +95,58 @@ const confirmLive = async (gaps) => {
   return { gaps: rules.compare(out), unreadable };
 };
 
+/**
+ * Après un comptage d'inventaire, le JOURNAL se cale sur le site.
+ *
+ * L'inventaire juge son écart contre le stock du site (c'est lui qu'il corrige).
+ * Inscrire ce même écart au journal ne marche que si journal et site étaient
+ * d'accord : sinon le journal reste décalé d'autant, dans l'autre sens, et le
+ * contrôle de la nuit le resignale (Old Nuts : site 2, journal 0, compté 0 →
+ * site 0 mais journal −2). Le compté fait foi pour les deux : la ligne du
+ * journal vaut donc « site − journal », comparés en disponible comme le contrôle.
+ *
+ * @param {object} m
+ * @param {number} m.productId
+ * @param {?number} [m.siteStock] - stock du site connu (réponse du plugin) ; sinon notre copie
+ * @param {string} m.label
+ * @param {?string} [m.person]
+ * @param {?string} [m.comment]
+ * @returns {Promise<number>} la quantité inscrite au journal (0 = déjà d'accord)
+ */
+const realignJournal = async ({ productId, siteStock = null, label, person = null, comment = null }) => {
+  const [row] = await loadRows([productId]);
+  if (!row) return 0;
+  const site = siteStock != null && Number.isFinite(Number(siteStock)) ? Number(siteStock) : row.wc;
+  if (site == null || row.physical == null) return 0;
+  const qty = rules.realignQty(site, row.physical, row.reserved);
+  if (!qty) return 0;
+  await require('./stockJournalService').recordMovement({
+    sku: row.sku, productId, qty, kind: 'inventaire', label, person, comment,
+  });
+  return qty;
+};
+
+/**
+ * Inventaire « Écarts de stock du JJ/MM/AAAA » avec les produits en écart qui ne
+ * sont pas déjà dans un inventaire ouvert. Ne lève jamais : sans inventaire, le
+ * mail part quand même.
+ * @returns {Promise<?{ name: string, added: number, busy: Array<{ sku: string, inventory: string }>, error?: string }>}
+ */
+const openInventory = async (gaps) => {
+  const day = new Date().toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const name = `Écarts de stock du ${day}`;
+  try {
+    const res = await require('../models/inventoryModel').createForProducts({
+      name, productIds: gaps.map(g => g.productId), filters: { source: INVENTORY_SOURCE },
+    });
+    const skuOf = new Map(gaps.map(g => [g.productId, g.sku]));
+    return { name, added: res.added, busy: res.busy.map(b => ({ sku: skuOf.get(b.productId), inventory: b.inventory })) };
+  } catch (error) {
+    console.error('[Contrôle stock] Inventaire non créé :', error.message);
+    return { name, added: 0, busy: [], error: error.message };
+  }
+};
+
 let running = false;
 
 /** Un passage. Ne lève jamais. */
@@ -120,17 +178,23 @@ const run = async ({ mail = true, save = true } = {}) => {
     const fixed = rules.resolved(gaps, previous);
     const fresh = marked.filter(g => g.isNew).length;
 
+    // Les produits en écart vont dans un inventaire : compter au PDA puis valider
+    // envoie la différence au site (et cale le journal). Pas en simulation.
+    let inventory = null;
+    if (save && gaps.length) inventory = await openInventory(gaps);
+
     let mailed = 'rien de nouveau';
-    if (mail && (fresh > 0 || fixed.length > 0)) {
+    if (mail && (fresh > 0 || fixed.length > 0 || inventory?.added > 0 || inventory?.error)) {
       const { sendMail } = require('./alertService');
       const { CONTACT_EMAIL } = require('../models/pickingPackingModel');
-      const result = await sendMail({ to: CONTACT_EMAIL, smtpOnly: true, ...rules.buildMail(marked, fixed, APP_URL) });
+      const result = await sendMail({ to: CONTACT_EMAIL, smtpOnly: true, ...rules.buildMail(marked, fixed, APP_URL, { inventory }) });
       mailed = result.success ? 'envoyé' : `échec : ${result.error}`;
     }
 
     const summary = {
       at: new Date().toISOString(), products: rows.length, candidates, gaps: gaps.length,
       new: fresh, fixed: fixed.length, unreadable, mailed,
+      inventory: inventory ? { name: inventory.name, added: inventory.added, busy: inventory.busy.length, error: inventory.error } : null,
       pieces: gaps.reduce((s, g) => s + Math.abs(g.gap), 0),
     };
     // Le mail parti (ou rien à dire) : on retient l'état. Un mail en échec
@@ -147,4 +211,4 @@ const run = async ({ mail = true, save = true } = {}) => {
   }
 };
 
-module.exports = { run, loadRows, GAPS_KEY, LAST_RUN_KEY };
+module.exports = { run, loadRows, realignJournal, GAPS_KEY, LAST_RUN_KEY };

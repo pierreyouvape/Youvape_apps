@@ -101,6 +101,7 @@ const filtersText = (inv) => {
   if (inv.kind === 'global') return 'Tout le catalogue';
   if (inv.kind === 'location') return 'Par emplacement';
   const f = inv.filters || {};
+  if (f.source === 'stock_check') return 'Contrôle de stock de nuit : le site et le journal ne sont pas d\'accord';
   return [
     f.categories?.length && `Catégories : ${f.categories.map(decode).join(', ')}`,
     f.subCategories?.length && `Sous-catégories : ${f.subCategories.map(sc => decode(sc.name || sc)).join(', ')}`,

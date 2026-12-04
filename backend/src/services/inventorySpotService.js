@@ -86,11 +86,12 @@ const moveStock = async (r, gap) => {
   if (!mv) return null;
   const comments = ['Inventaire emplacement', r.location, r.user_name].filter(Boolean).join(' · ').slice(0, 100);
   if (await require('./bmsCut').isCut()) {
+    // Journal calé sur le site juste après, comme l'inventaire classique (inventoryPushService.realign).
     const out = await require('./siteStock').move({
       sku: r.sku, qty: mv.qty, direction: mv.direction, comment: comments,
       movementId: `spot-${r.id}`, checkPhysical: false,
-      journal: { kind: 'inventaire', label: `Inventaire emplacement${r.location ? ` · ${r.location}` : ''}`, person: r.user_name || null },
     });
+    await require('./inventoryPushService').realign(r, out.stockAfter, `Inventaire emplacement${r.location ? ` · ${r.location}` : ''}`);
     return out.ref;
   }
   const bmsProductId = await pdaProductModel.findBmsProductId(r.sku);
