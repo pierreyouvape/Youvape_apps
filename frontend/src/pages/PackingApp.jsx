@@ -134,6 +134,11 @@ const PackingApp = () => {
   const [hiddenPacks, setHiddenPacks] = useState([]);
   // Articles remboursés dans WooCommerce avant l'expédition : retirés de la liste.
   const [refundedItems, setRefundedItems] = useState([]);
+  // Commande remboursée / annulée (« remboursée », « annulée ») : rien ne part,
+  // tout est grisé et les articles sont à ranger.
+  const [orderClosed, setOrderClosed] = useState(null);
+  // Article remboursé scanné : pop-up « ne pas l'envoyer ».
+  const [refundedPrompt, setRefundedPrompt] = useState(null);
   const [wrongShippingOrder, setWrongShippingOrder] = useState(null); // { orderNumber, denomination } si mode inconnu
   const [editingAddress, setEditingAddress] = useState(false); // édition adresse de livraison
   // Point relais : corrigeable sans quitter le packing. Un client appelle
@@ -177,6 +182,9 @@ const PackingApp = () => {
   const labelLoadingRef = useRef(false);
   const showManualRef = useRef(false);
   const packQtyPromptRef = useRef(null);
+  const refundedItemsRef = useRef([]);
+  const orderClosedRef = useRef(null);
+  const refundedPromptRef = useRef(null);
   const saturdayRef = useRef(false);
 
   useEffect(() => { orderRef.current = order; }, [order]);
@@ -187,6 +195,9 @@ const PackingApp = () => {
   useEffect(() => { labelLoadingRef.current = labelLoading; }, [labelLoading]);
   useEffect(() => { showManualRef.current = showManual; }, [showManual]);
   useEffect(() => { packQtyPromptRef.current = packQtyPrompt; }, [packQtyPrompt]);
+  useEffect(() => { refundedItemsRef.current = refundedItems; }, [refundedItems]);
+  useEffect(() => { orderClosedRef.current = orderClosed; }, [orderClosed]);
+  useEffect(() => { refundedPromptRef.current = refundedPrompt; }, [refundedPrompt]);
   useEffect(() => { saturdayRef.current = samediVisible && samedi; }, [samediVisible, samedi]);
 
   // Poste resté ouvert d'un jour à l'autre : l'interrupteur reprend la valeur
@@ -351,6 +362,7 @@ const PackingApp = () => {
       setWeight(res.data.weight || null);
       setHiddenPacks(res.data.hidden_packs || []);
       setRefundedItems(res.data.refunded_items || []);
+      setOrderClosed(res.data.order_closed || null);
       partialRef.current = res.data.sav_partial || [];
       axios.get(`${API_URL}/packing/orders/${loadedOrder.wp_order_id}/picking`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -362,7 +374,7 @@ const PackingApp = () => {
         ...item,
         scanned: 0
       })));
-      playSound('ok');
+      playSound(res.data.order_closed ? 'error' : 'ok');
     } catch (err) {
       if (err.response?.status === 404) {
         setError(`Commande #${number} introuvable`);
@@ -551,7 +563,9 @@ const PackingApp = () => {
   }, [order, token]);
 
   // Gérer le scan d'un article
-  const handleScan = useCallback(async (barcode) => {
+  // `onUnknown` : code inconnu des articles. Sur une commande remboursée, le
+  // scan suivant est en général le numéro de la commande d'après.
+  const handleScan = useCallback(async (barcode, onUnknown = null) => {
     if (!barcode || !orderRef.current) return;
     setError(null);
     setMessage(null);
@@ -581,6 +595,19 @@ const PackingApp = () => {
         const itemProductId = item.variation_id && item.variation_id !== 0 ? item.variation_id : item.product_id;
         return itemProductId === barcodeData.wp_product_id && item.scanned < item.qty;
       });
+
+      // Article remboursé (ou en trop sur une ligne remboursée en partie) :
+      // il ne part pas, il retourne en rayon.
+      const remboursee = matchIndex === -1 && refundedItemsRef.current.find(r =>
+        Number(r.wp_product_id) === Number(barcodeData.wp_product_id));
+      if (remboursee) {
+        setRefundedPrompt({
+          name: remboursee.name, variant: remboursee.variant, qty: remboursee.qty,
+          whole: Boolean(orderClosedRef.current)
+        });
+        playSound('error');
+        return;
+      }
 
       if (matchIndex === -1) {
         const alreadyComplete = currentItems.find(item => {
@@ -626,6 +653,10 @@ const PackingApp = () => {
       playSound('ok');
 
     } catch (err) {
+      if (err.response?.status === 404 && onUnknown) {
+        onUnknown();
+        return;
+      }
       if (err.response?.status === 404) {
         setError(`Code-barres "${barcode}" inconnu`);
       } else {
@@ -810,6 +841,8 @@ const PackingApp = () => {
     setCarrier(null);
     setHiddenPacks([]);
     setRefundedItems([]);
+    setOrderClosed(null);
+    setRefundedPrompt(null);
     setEditingRelay(false);
     setRelayForm(null);
     setRelayError(null);
@@ -827,6 +860,8 @@ const PackingApp = () => {
       if (showManualRef.current) return;
       // Question de contenance ouverte : le scan attend la réponse
       if (packQtyPromptRef.current) return;
+      // Pop-up « article remboursé » : Entrée la ferme (bouton qui a le focus).
+      if (refundedPromptRef.current) return;
 
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -848,6 +883,10 @@ const PackingApp = () => {
           // Pas de commande ou commande terminée → charger une nouvelle commande
           handleReset();
           loadOrder(value);
+        } else if (orderClosedRef.current) {
+          // Commande remboursée : un article de la commande ouvre le pop-up,
+          // tout autre code est pris pour la commande suivante.
+          handleScan(value, () => { handleReset(); loadOrder(value); });
         } else {
           handleScan(value);
         }
@@ -887,6 +926,8 @@ const PackingApp = () => {
         return;
       }
       loadOrder(value);
+    } else if (orderClosed) {
+      handleScan(value, () => { handleReset(); loadOrder(value); });
     } else {
       handleScan(value);
     }
@@ -964,6 +1005,38 @@ const PackingApp = () => {
 
   return (
     <AppShell currentPath="/packing">
+      {refundedPrompt && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 5000, backgroundColor: 'rgba(17,24,39,0.6)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
+        }}>
+          <div style={{ backgroundColor: 'white', borderRadius: '14px', padding: '28px', maxWidth: '620px', width: '100%', border: '4px solid #DC2626' }}>
+            <div style={{ fontSize: '30px', fontWeight: 900, color: '#DC2626', marginBottom: '14px' }}>
+              ⛔ Article remboursé
+            </div>
+            <div style={{ fontSize: '24px', fontWeight: 800, marginBottom: '14px' }}>
+              Ne pas l'envoyer : à ranger en rayon
+            </div>
+            <div style={{ fontSize: '19px', marginBottom: '4px' }}>{refundedPrompt.name}</div>
+            {refundedPrompt.variant && (
+              <div style={{ fontSize: '19px', fontWeight: 800 }}>{refundedPrompt.variant}</div>
+            )}
+            <div style={{ fontSize: '16px', color: '#6B7280', marginTop: '8px' }}>
+              {refundedPrompt.whole
+                ? `Commande ${orderClosed || 'remboursée'} : aucun article ne part.`
+                : `${refundedPrompt.qty} remboursé${refundedPrompt.qty > 1 ? 's' : ''} sur cette commande.`}
+            </div>
+            <button
+              type="button" autoFocus
+              onClick={() => setRefundedPrompt(null)}
+              style={{
+                marginTop: '18px', width: '100%', padding: '16px', border: 'none', borderRadius: '10px',
+                backgroundColor: '#DC2626', color: 'white', fontSize: '20px', fontWeight: 800, cursor: 'pointer',
+              }}
+            >OK, je le range</button>
+          </div>
+        </div>
+      )}
       {partialPrompt && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 5000, backgroundColor: 'rgba(17,24,39,0.6)',
@@ -1678,13 +1751,29 @@ const PackingApp = () => {
 
             {/* Un article remboursé figure sur la commande mais ne part pas :
                 sans cette mention, le préparateur le chercherait dans la liste. */}
-            {refundedItems.length > 0 && (
+            {orderClosed ? (
+              <div style={{
+                marginTop: '15px', padding: '24px 20px', borderRadius: '12px', textAlign: 'center',
+                backgroundColor: '#DC2626', color: 'white', boxShadow: '0 0 0 4px #FCA5A5'
+              }}>
+                <div style={{ fontSize: '34px', fontWeight: 900, letterSpacing: '0.5px' }}>
+                  ⛔ COMMANDE {orderClosed.toUpperCase()}
+                </div>
+                <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px' }}>
+                  Articles à ranger, rien à expédier
+                </div>
+                <div style={{ fontSize: '15px', marginTop: '10px', opacity: 0.9 }}>
+                  Scannez la commande suivante pour continuer.
+                </div>
+              </div>
+            ) : refundedItems.length > 0 && (
               <div style={{
                 marginTop: '15px', padding: '12px 18px', borderRadius: '10px',
                 backgroundColor: '#fef2f2', color: '#991b1b', fontSize: '15px'
               }}>
                 <strong>Remboursé, à ne pas mettre dans le colis :</strong>{' '}
                 {refundedItems.map(r => `${r.name} ×${r.qty}`).join(', ')}
+                {' '}(lignes grisées)
               </div>
             )}
 
@@ -1840,6 +1929,32 @@ const PackingApp = () => {
                             ++
                           </button>
                         </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {/* Articles remboursés : grisés, sans compteur. Ils sont sur
+                      la table du préparateur et repartent en rayon. */}
+                  {refundedItems.map((r) => (
+                    <tr key={`rembourse-${r.id}`} style={{ backgroundColor: '#e5e7eb', color: '#6b7280' }}>
+                      <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                        {r.image_url ? (
+                          <img src={r.image_url} alt=""
+                            style={{ width: '50px', height: '50px', objectFit: 'cover', borderRadius: '4px', filter: 'grayscale(1)', opacity: 0.6 }} />
+                        ) : (
+                          <div style={{ width: '50px', height: '50px', backgroundColor: '#d1d5db', borderRadius: '4px', display: 'inline-block' }} />
+                        )}
+                      </td>
+                      <td style={{ padding: '18px 20px', fontSize: '19px', fontWeight: '500', textDecoration: 'line-through' }}>
+                        {r.name}
+                        {r.variant && (
+                          <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '2px' }}>{r.variant}</div>
+                        )}
+                      </td>
+                      <td style={{ padding: '18px 20px', textAlign: 'center', fontSize: '16px' }}>
+                        {r.sku || '-'}
+                      </td>
+                      <td style={{ padding: '18px 20px', textAlign: 'center', fontSize: '18px', fontWeight: 800, color: '#991b1b' }}>
+                        Remboursé ×{r.qty} — à ranger
                       </td>
                     </tr>
                   ))}

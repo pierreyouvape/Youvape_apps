@@ -106,23 +106,40 @@ const searchOrder = async (req, res) => {
     const rows = withPackRefunds(itemsResult.rows.map(r => ({
       ...r, type: r.product_type, name: r.order_item_name
     })));
+    // Commande remboursée ou annulée en entier : TOUS ses articles sont à
+    // ranger, même si les lignes du remboursement ne sont pas encore lues
+    // (`refund_items` arrive quelques minutes après le statut).
+    const closedLabel = require('./shipmentController').CLOSED_ORDER_STATUSES[order.post_status] || null;
+    const refundedQty = (r) => (closedLabel ? (r.qty || 0) : Math.min(r.refunded || 0, r.qty || 0));
+    // Identifiant WooCommerce du produit : c'est lui que renvoie le scan d'un
+    // code-barres, pour reconnaître un article remboursé posé sur la table.
+    const wpId = (r) => (r.variation_id && r.variation_id !== 0 ? r.variation_id : r.product_id);
     const refundedItems = rows
-      .filter(r => r.refunded > 0 && !estLotMasque(r))
-      .map(r => ({ name: r.order_item_name || r.post_title, qty: Math.min(r.refunded, r.qty) }));
+      .filter(r => refundedQty(r) > 0 && !estLotMasque(r))
+      .map(r => ({
+        id: r.id,
+        name: r.order_item_name || r.post_title,
+        variant: r.product_type === 'variation' ? variantText(r.product_attributes) : null,
+        sku: r.sku,
+        image_url: r.image_url,
+        wp_product_id: wpId(r),
+        qty: refundedQty(r)
+      }));
 
     // Rendus à part : le lot figure sur la commande, le préparateur doit savoir
     // pourquoi il ne le retrouve pas dans la liste. Un lot remboursé n'y est
     // plus : ses articles sont dans les remboursés.
     const hiddenPacks = rows
       .filter(estLotMasque)
-      .map(r => ({ name: r.order_item_name || r.post_title, qty: (r.qty || 0) - Math.min(r.refunded || 0, r.qty || 0) }))
+      .map(r => ({ name: r.order_item_name || r.post_title, qty: (r.qty || 0) - refundedQty(r) }))
       .filter(p => p.qty > 0);
 
     // Pour chaque article, chercher les barcodes associés
     const items = [];
     for (const row of rows.filter(r => !estLotMasque(r))) {
-      const item = row.refunded > 0 ? { ...row, qty: Math.max(0, (row.qty || 0) - row.refunded) } : row;
-      if (row.refunded > 0 && item.qty === 0) continue;
+      const rq = refundedQty(row);
+      const item = rq > 0 ? { ...row, qty: Math.max(0, (row.qty || 0) - rq) } : row;
+      if (rq > 0 && item.qty === 0) continue;
       const productWpId = item.variation_id && item.variation_id !== 0 ? item.variation_id : item.product_id;
 
       const barcodesResult = await pool.query(`
@@ -205,6 +222,10 @@ const searchOrder = async (req, res) => {
       sav_partial: savPartial,
       hidden_packs: hiddenPacks,
       refunded_items: refundedItems,
+      // Rien à expédier : commande remboursée / annulée, ou chaque article
+      // remboursé. Le packing grise tout et dit de ranger.
+      order_closed: closedLabel
+        || (items.length === 0 && refundedItems.length > 0 ? 'remboursée' : null),
       // status : 'mapped' (on sait étiqueter), 'no_label' (rien à imprimer,
       // volontairement) ou 'unknown' (personne ne l'a mappé : on bloque).
       carrier: carrier ? { ...carrier, saturdayEligible } : carrier,

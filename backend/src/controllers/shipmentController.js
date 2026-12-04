@@ -147,6 +147,9 @@ const confirmShipmentInBms = async (adapter, labelId, orderNumber, trackingNumbe
   });
 };
 
+/** Statuts d'une commande qui ne s'expédie plus, avec leur libellé (packing). */
+const CLOSED_ORDER_STATUSES = { 'wc-refunded': 'remboursée', 'wc-cancelled': 'annulée' };
+
 /**
  * Charge la commande et son point relais.
  *
@@ -168,7 +171,7 @@ const loadOrderForLabel = async (orderNumber) => {
       shipping_first_name, shipping_last_name, shipping_company,
       shipping_address_1, shipping_address_2,
       shipping_city, shipping_postcode, shipping_country,
-      shipping_phone, billing_phone, billing_email, order_total,
+      shipping_phone, billing_phone, billing_email, order_total, post_status,
       COALESCE(NULLIF(to_jsonb(o) -> 'relay_point_manual', 'null'::jsonb), o.relay_point) AS relay_point,
       to_jsonb(o) -> 'postcode_city_confirmed' AS postcode_city_confirmed
     FROM orders o
@@ -264,6 +267,20 @@ const generateForOrder = async (req, res) => {
         reason: 'order_blocked',
         orderNumber,
         userMessage: `Commande bloquée : ${blocked.reason}. Pas d'étiquette tant qu'elle n'est pas débloquée (fiche commande ou Picking).`
+      });
+    }
+
+    // Commande remboursée ou annulée : ses articles se rangent, rien ne part.
+    // Le blocage n'est pas une condition : une commande remboursée sans avoir
+    // été bloquée imprimait une étiquette (1282370 n'a été arrêtée, le
+    // 04/12/2026, que parce qu'elle était aussi bloquée).
+    const closed = CLOSED_ORDER_STATUSES[order.post_status];
+    if (closed) {
+      return res.status(409).json({
+        error: `Commande ${closed}`,
+        reason: 'order_closed',
+        orderNumber,
+        userMessage: `Commande ${closed} : pas d'étiquette. Les articles sont à ranger.`
       });
     }
 
@@ -799,5 +816,5 @@ const makeCarrierHandlers = (carrierCode) => {
 // EXACTEMENT comme le packing, sinon elle valide autre chose que ce qui partira.
 module.exports = {
   makeCarrierHandlers, createShipmentLabel, generateForOrder, getManualServices, generateManual,
-  loadOrderForLabel, receiverFromOrder
+  loadOrderForLabel, receiverFromOrder, CLOSED_ORDER_STATUSES
 };
