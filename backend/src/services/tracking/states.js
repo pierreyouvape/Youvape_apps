@@ -40,7 +40,9 @@ const RECHECK_HOURS = {
   in_transit:       4,
   delayed:          4,
   out_for_delivery: 1,
-  at_pickup_point:  12,
+  // 2 h (Pierre, 04/12/2026) : la Livrée part au RETRAIT par le client, pas à la mise à
+  // disposition ; à 12 h elle arrivait jusqu'à une demi-journée après.
+  at_pickup_point:  2,
   delivery_failed:  4,
   incident:         4,
   returning:        12,

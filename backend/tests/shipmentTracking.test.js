@@ -208,9 +208,9 @@ test('aucun évènement : pas d\'état', () => {
 console.log('Calendrier');
 
 const now = new Date('2026-11-03T12:00:00Z');
-test('en livraison : 1 h ; en point relais : 12 h ; sans état : 6 h', () => {
+test('en livraison : 1 h ; en point relais : 2 h ; sans état : 6 h', () => {
   assert.strictEqual(nextCheckAt('out_for_delivery', '2026-11-01T10:00Z', now).toISOString(), '2026-11-03T13:00:00.000Z');
-  assert.strictEqual(nextCheckAt('at_pickup_point', '2026-11-01T10:00Z', now).toISOString(), '2026-11-04T00:00:00.000Z');
+  assert.strictEqual(nextCheckAt('at_pickup_point', '2026-11-01T10:00Z', now).toISOString(), '2026-11-03T14:00:00.000Z');
   assert.strictEqual(nextCheckAt(null, '2026-11-01T10:00Z', now).toISOString(), '2026-11-03T18:00:00.000Z');
 });
 
