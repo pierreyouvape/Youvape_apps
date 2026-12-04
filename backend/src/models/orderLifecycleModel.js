@@ -64,7 +64,11 @@ async function getLifecycle(purchaseOrderId, db = pool) {
             u.name AS validated_by_name,
             COALESCE(SUM(c.units_sent), 0)::int    AS units_sent,
             COALESCE(SUM(c.units_counted), 0)::int AS units_counted,
-            COUNT(c.id) FILTER (WHERE c.units_counted > 0)::int AS nb_lines
+            COUNT(c.id) FILTER (WHERE c.units_counted > 0)::int AS nb_lines,
+            -- Sans BMS : pièces déjà entrées au stock par « Envoyer mes lignes »,
+            -- pendant que la réception reste ouverte.
+            (SELECT COALESCE(SUM(p.units_sent), 0)::int FROM reception_count_parts p
+              WHERE p.session_id = r.id)          AS units_in_stock
        FROM reception_sessions r
        LEFT JOIN reception_counts c ON c.session_id = r.id
        LEFT JOIN users u ON u.id = r.validated_by

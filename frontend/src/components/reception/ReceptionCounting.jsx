@@ -4,7 +4,7 @@ import { trierParAvancement } from '../../utils/scanOrder';
 import { ProductThumb } from '../purchases/ProductSearchBits';
 import { AuthContext } from '../../context/AuthContext';
 import { beep } from '../pda/pdaScan';
-import { API_URL, C, COMPTAGE, authHeaders } from './receptionUi';
+import { API_URL, C, COMPTAGE, authHeaders, messageEchecEnvoi } from './receptionUi';
 
 /**
  * Le comptage d'une réception fournisseur du SITE, sorti de ReceptionApp le
@@ -547,7 +547,7 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
       // récapitulatif, qui vit dans son état local, partait avec.
       onFinished(data);
     } catch (e) {
-      setSessionError(e.response?.data?.error || e.message);
+      setSessionError(messageEchecEnvoi(e));
       relire(true).catch(() => {});
     } finally { setSending(false); }
   };
@@ -584,7 +584,7 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
         flash(`${data.pieces} pièce(s) entrées au stock du site`);
       }
     } catch (e) {
-      setSessionError(e.response?.data?.error || e.message);
+      setSessionError(messageEchecEnvoi(e));
     } finally { setSending(false); }
   };
 
@@ -810,7 +810,11 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
     return (
       <div style={{ padding: 10 }}>
         <div style={{ background: C.white, border: `1px solid ${C.greyB}`, borderRadius: 12, padding: 12, marginBottom: 10 }}>
-          <Btn variant="ghost" small onClick={async () => { await viderComptagesEnAttente(); onBack(); }}>‹ Commandes</Btn>
+          <Btn variant="ghost" small onClick={async () => {
+            if (mesPieces > 0 && !window.confirm(`Vos ${mesPieces} pièce(s) comptée(s) ne sont PAS encore en stock.\n\n`
+              + 'Quitter quand même ? Le comptage est gardé, « Envoyer mes lignes au stock » les fera entrer plus tard.')) return;
+            await viderComptagesEnAttente(); onBack();
+          }}>‹ Commandes</Btn>
           <div style={{ fontSize: 18, fontWeight: 800, color: C.primary, marginTop: 8 }}>{order.order_number}</div>
           <div style={{ fontSize: 13, color: C.greyT }}>
             {order.supplier_name} · {totalCounted} / {totalExpected} pièces comptées
@@ -830,6 +834,15 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
               border: `2px solid ${C.primary}`, borderRadius: 10, fontSize: 16 }} />
           {message && <div style={{ marginTop: 8, color: C.green, fontWeight: 700, fontSize: 15 }}>{message}</div>}
           {error && <div style={{ marginTop: 8, color: C.red, fontWeight: 700, fontSize: 15 }}>{error}</div>}
+          {mesPieces > 0 && (
+            <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, background: '#FFEDD5',
+              border: `2px solid ${C.orange}`, color: '#7C2D12', fontSize: 15, fontWeight: 700 }}>
+              {mesPieces} pièce{mesPieces > 1 ? 's' : ''} comptée{mesPieces > 1 ? 's' : ''}, PAS encore en stock.
+              <div style={{ fontWeight: 500, fontSize: 13.5, marginTop: 2 }}>
+                Appuyez sur « Envoyer mes lignes au stock » pour les faire entrer.
+              </div>
+            </div>
+          )}
           <button onClick={envoyerMesLignes}
             disabled={sending || !session || (mesLignes.length === 0 && mesEnvoisEnAttente.length === 0)}
             style={{ ...gros, width: '100%', marginTop: 10, border: 'none', color: '#fff', background: C.green,
@@ -893,15 +906,17 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
                   />
                 </div>
                 <span style={{ flex: 1 }} />
+                {/* Couleur du texte TOUJOURS posée : index.css met celle de tous les
+                    boutons en blanc (blanc sur blanc au PDA, 04/12/2026). */}
                 <button onClick={() => addCount(it.id, -1)} disabled={(mine[it.id] || 0) <= (myFloor[it.id] || 0)}
-                  style={{ padding: '8px 14px', fontSize: 20, borderRadius: 8, border: `1px solid ${C.greyB}`, background: '#fff' }}>−</button>
+                  style={{ padding: '8px 14px', fontSize: 20, borderRadius: 8, border: `1px solid ${C.greyB}`, background: '#fff', color: C.dark }}>−</button>
                 <button onClick={() => {
                   const v = window.prompt(`${it.name}\n\nQuantité totale comptée sur cette ligne :`, String(counted));
                   if (v !== null) setCount(it.id, v);
                 }} style={{ minWidth: 56, padding: '8px 6px', fontSize: 20, fontWeight: 800, borderRadius: 8,
-                  border: `1px solid ${C.greyB}`, background: '#fff' }}>{counted}</button>
+                  border: `1px solid ${C.greyB}`, background: '#fff', color: C.dark }}>{counted}</button>
                 <button onClick={() => { addCount(it.id, 1); marquerScan(it.id); }}
-                  style={{ padding: '8px 14px', fontSize: 20, borderRadius: 8, border: `1px solid ${C.greyB}`, background: '#fff' }}>+</button>
+                  style={{ padding: '8px 14px', fontSize: 20, borderRadius: 8, border: `1px solid ${C.greyB}`, background: '#fff', color: C.dark }}>+</button>
                 {counted > 0 && (
                   <span style={{ minWidth: 36, textAlign: 'right', fontWeight: 800,
                     color: ecart === 0 ? C.green : ecart > 0 ? C.red : C.orange }}>
@@ -1073,7 +1088,7 @@ export function CountingScreen({ token, order, items, onBack, onReload, onFinish
 
       {/* Pop-up : écarts */}
       {diffModal && (
-        <Modal title="Des différences ont été trouvées" onClose={() => setDiffModal(false)} width={680}>
+        <Modal title={missing.length || surplus.length ? 'Des différences ont été trouvées' : 'Valider la réception'} onClose={() => setDiffModal(false)} width={680}>
           {missing.length === 0 && surplus.length === 0 ? (
             <p style={{ fontSize: 14, color: C.dark, margin: '0 0 18px' }}>
               Aucun écart — la réception correspond exactement à la commande.
@@ -1322,7 +1337,7 @@ function AddLineModal({ token, supplierId, busy, onClose, onAdd }) {
               <button key={p.id} type="button" onClick={() => setChoisi(p)}
                 style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left',
                   padding: '9px 14px', border: 'none', borderBottom: `1px solid ${C.greyB}`,
-                  background: 'transparent', cursor: 'pointer', fontSize: 13.5 }}>
+                  background: 'transparent', color: C.dark, cursor: 'pointer', fontSize: 13.5 }}>
                 <ProductThumb src={p.image_url} size={40} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <strong>{p.post_title}</strong>

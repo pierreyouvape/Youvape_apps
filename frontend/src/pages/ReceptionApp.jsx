@@ -286,7 +286,8 @@ function OrderDetail({ token, order, items, onBack, onStart }) {
             la session en cours, comptage compris) : il doit le dire, sinon on croit
             en ouvrir un second. */}
         <Btn variant="accent" onClick={onStart}>
-          {fil?.summary.openSession ? 'Reprendre le comptage' : 'Réceptionner'}
+          {!fil?.summary.openSession ? 'Réceptionner'
+            : fil.summary.openSession.units_counted > 0 ? 'Ouvrir pour valider' : 'Reprendre le comptage'}
         </Btn>
       </div>
 
@@ -301,9 +302,17 @@ function OrderDetail({ token, order, items, onBack, onStart }) {
                 Un comptage est <strong>déjà en cours</strong> sur cette commande, commencé le
                 {' '}{formatDateUTC(fil.summary.openSession.started_at)} : on le reprend là où il en est,
                 rien n'est perdu.
+                {fil.summary.openSession.units_counted > 0 && (
+                  <>
+                    {' '}<strong>{fil.summary.openSession.units_counted} pièce{fil.summary.openSession.units_counted > 1 ? 's' : ''} comptée{fil.summary.openSession.units_counted > 1 ? 's' : ''}</strong>,
+                    {' '}dont <strong>{fil.summary.openSession.units_in_stock || 0} déjà en stock</strong>.
+                  </>
+                )}
               </span>
               <Btn variant="accent" onClick={onStart}>
-                Reprendre le comptage ({fil.summary.openSession.units_counted} pièce{fil.summary.openSession.units_counted > 1 ? 's' : ''} comptée{fil.summary.openSession.units_counted > 1 ? 's' : ''})
+                {fil.summary.openSession.units_counted > 0
+                  ? `Ouvrir pour valider (${fil.summary.openSession.units_counted} comptée${fil.summary.openSession.units_counted > 1 ? 's' : ''}, ${fil.summary.openSession.units_in_stock || 0} en stock)`
+                  : 'Reprendre le comptage'}
               </Btn>
             </div>
           )}

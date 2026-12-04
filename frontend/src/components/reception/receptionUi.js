@@ -31,3 +31,20 @@ export const COMPTAGE = {
 };
 
 export const authHeaders = (token) => ({ headers: { Authorization: `Bearer ${token}` } });
+
+/**
+ * Message d'un envoi au stock qui n'a pas abouti. « Request failed with status
+ * code 502 » ne disait pas que rien n'était passé (04/12/2026, envoi tombé pendant
+ * un redémarrage du serveur). Renvoyer ne double jamais rien : chaque pièce part
+ * avec un identifiant stable.
+ */
+export function messageEchecEnvoi(e) {
+  const status = e?.response?.status;
+  if (status === 502 || status === 503 || status === 504) {
+    return 'Serveur momentanément indisponible : RIEN n\'est entré en stock. Réessayez dans quelques secondes.';
+  }
+  if (!e?.response) {
+    return 'Pas de réponse du serveur. Réessayez : rien n\'entrera deux fois.';
+  }
+  return e.response.data?.error || e.message;
+}
