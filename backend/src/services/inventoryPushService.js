@@ -29,19 +29,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const COUNTED_SQL = `(SELECT COALESCE(sum(c.qty), 0)::int FROM inventory_counts c
                        WHERE c.inventory_id = i.inventory_id AND c.product_id = i.product_id)`;
 
-// Le réservé du journal suit les commandes payées par le cron du journal (5 min) :
-// on le met à jour avant de caler, au plus une fois par minute.
-let journalFreshAt = 0;
-const freshJournal = async () => {
-  if (Date.now() - journalFreshAt < 60000) return;
-  journalFreshAt = Date.now();
-  await require('./stockJournalService').run();
-};
-
 /** Journal calé sur le site après l'écriture ; un échec ne fait jamais échouer l'envoi. */
 const realign = async (r, siteStock, label) => {
   try {
-    await freshJournal();
     await require('./stockCheckService').realignJournal({
       productId: r.product_id, siteStock, label, person: r.user_name || null,
       comment: 'Inventaire : journal calé sur le stock du site corrigé',

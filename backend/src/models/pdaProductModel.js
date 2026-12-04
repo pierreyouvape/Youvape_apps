@@ -414,20 +414,34 @@ const createMovement = async (productId, { reason, direction, qty, comment }, us
       productId, sku: r.sku, userId: user.id, action: 'movement', reason,
       qty: direction === 'in' ? n : -n, comment: note || null,
     });
+    const label = `PDA · ${def.label} ${direction === 'in' ? 'entrée' : 'sortie'}`;
+    const person = user.name || user.email || null;
+    // Un AJUSTEMENT, c'est quelqu'un qui a compté le rayon : le site le reçoit, puis le
+    // journal se CALE sur le site (Pierre, 04/12/2026). Recopier l'écart laissait le
+    // journal décalé quand il n'était pas d'accord avec le site (Old Nuts : site 2 → 0,
+    // journal 0 → −2). Un Défectueux est une vraie sortie : il garde sa ligne telle quelle.
+    const realign = reason === 'ajustement';
+    let out;
     try {
-      await siteStock().move({
+      out = await siteStock().move({
         sku: r.sku, qty: n, direction, comment: comments, movementId: `pda-${entry.id}`,
         checkPhysical: false, // contrôlé juste au-dessus
-        journal: {
-          kind: reason === 'defectueux' ? 'defectueux' : 'pda',
-          label: `PDA · ${def.label} ${direction === 'in' ? 'entrée' : 'sortie'}`,
-          person: user.name || user.email || null,
-        },
+        ...(realign ? {} : { journal: { kind: 'defectueux', label, person } }),
       });
     } catch (error) {
       // Rien de sûr côté site : la ligne du journal PDA ne doit pas faire croire au mouvement.
       if (!error.uncertain) await pool.query('DELETE FROM pda_product_log WHERE id = $1', [entry.id]);
       throw httpError(502, error.message);
+    }
+    if (realign) {
+      try {
+        await require('../services/stockCheckService').realignJournal({
+          productId: r.id, siteStock: out?.stockAfter ?? null, kind: 'pda', label, person,
+          comment: `${comments} · journal calé sur le stock du site`,
+        });
+      } catch (error) {
+        console.error(`[PDA Produit] Journal non calé pour ${r.sku} :`, error.message);
+      }
     }
     return getProduct(productId);
   }

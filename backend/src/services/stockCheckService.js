@@ -96,7 +96,7 @@ const confirmLive = async (gaps) => {
 };
 
 /**
- * Après un comptage d'inventaire, le JOURNAL se cale sur le site.
+ * Après un comptage (inventaire, ajustement du PDA Produit), le JOURNAL se cale sur le site.
  *
  * L'inventaire juge son écart contre le stock du site (c'est lui qu'il corrige).
  * Inscrire ce même écart au journal ne marche que si journal et site étaient
@@ -108,12 +108,23 @@ const confirmLive = async (gaps) => {
  * @param {object} m
  * @param {number} m.productId
  * @param {?number} [m.siteStock] - stock du site connu (réponse du plugin) ; sinon notre copie
+ * @param {string} [m.kind]       - sorte de la ligne du journal ('inventaire', 'pda')
  * @param {string} m.label
  * @param {?string} [m.person]
  * @param {?string} [m.comment]
  * @returns {Promise<number>} la quantité inscrite au journal (0 = déjà d'accord)
  */
-const realignJournal = async ({ productId, siteStock = null, label, person = null, comment = null }) => {
+// Le réservé du journal suit les commandes payées par le cron du journal (5 min) :
+// on le met à jour avant de caler, au plus une fois par minute.
+let journalFreshAt = 0;
+const freshJournal = async () => {
+  if (Date.now() - journalFreshAt < 60000) return;
+  journalFreshAt = Date.now();
+  await require('./stockJournalService').run();
+};
+
+const realignJournal = async ({ productId, siteStock = null, kind = 'inventaire', label, person = null, comment = null }) => {
+  await freshJournal();
   const [row] = await loadRows([productId]);
   if (!row) return 0;
   const site = siteStock != null && Number.isFinite(Number(siteStock)) ? Number(siteStock) : row.wc;
@@ -121,7 +132,7 @@ const realignJournal = async ({ productId, siteStock = null, label, person = nul
   const qty = rules.realignQty(site, row.physical, row.reserved);
   if (!qty) return 0;
   await require('./stockJournalService').recordMovement({
-    sku: row.sku, productId, qty, kind: 'inventaire', label, person, comment,
+    sku: row.sku, productId, qty, kind, label, person, comment,
   });
   return qty;
 };
