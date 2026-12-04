@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
-import { Boutique as BoutiqueIcon, Catalog as ProductIcon, Inventory as InventoryIcon, Picking as PickingIcon, SettingsIcon } from '../components/AppIcons';
+import { Boutique as BoutiqueIcon, Catalog as ProductIcon, Inventory as InventoryIcon, Picking as PickingIcon, Reception as ReceptionIcon, SettingsIcon } from '../components/AppIcons';
 import { API_URL, authHeaders, C } from '../components/picking/pickingUi';
 import PdaLayout from '../components/pda/PdaLayout';
 import PdaTile from '../components/pda/PdaTile';
@@ -27,6 +27,8 @@ const PDA_APPS = [
   { key: 'inventaire', perm: 'picking', path: '/pda/inventaire', label: 'Inventaire', hint: 'Compter un emplacement', Icon: InventoryIcon, color: '#0369A1' },
   // Prélèvement au stock du site pour la boutique de Castelnau (10/11/2026) : tout vendeur = utilisateur PDA.
   { key: 'prelevement', perm: 'picking', path: '/pda/prelevement', label: 'Prélèvement boutique', hint: 'Prendre au stock du site pour Castelnau', Icon: PickingIcon, color: '#C2410C' },
+  // Réception fournisseur du site (03/12/2026), à plusieurs : droit Réception, comme au PC.
+  { key: 'reception', perm: 'reception', path: '/pda/reception', label: 'Réception', hint: 'Recevoir une commande fournisseur', Icon: ReceptionIcon, color: '#047857' },
 ];
 // Diagnostic (13/10/2026) : comprendre comment un PDA transmet ses scans. Toujours en dernier.
 const DEBUG_APP = { key: 'debug', perm: 'picking', path: '/pda/debug', label: 'Diagnostic scan', hint: 'Si un PDA ne scanne pas', Icon: SettingsIcon, color: C.greyM };

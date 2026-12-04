@@ -32,6 +32,12 @@ router.post('/sessions/:sessionId/lines', checkReceptionWrite, receptionControll
 router.post('/sessions/:sessionId/refresh', checkReceptionWrite, receptionController.refreshSession);
 router.post('/sessions/:sessionId/validate', checkReceptionWrite, receptionController.validateSession);
 router.post('/sessions/:sessionId/abandon', checkReceptionWrite, receptionController.abandonSession);
+// À plusieurs (PDA + PC, 03/12/2026) : chacun envoie / abandonne SES comptages.
+router.post('/sessions/:sessionId/send-mine', checkReceptionWrite, receptionController.sendMine);
+router.post('/sessions/:sessionId/abandon-mine', checkReceptionWrite, receptionController.abandonMine);
+router.get('/barcodes/:code', checkReceptionRead, receptionController.lookupBarcode);
+router.get('/locations', checkReceptionRead, receptionController.getLocations);
+router.put('/products/:productId/location', checkReceptionWrite, receptionController.setLocation);
 
 // Réglages de l'app : à qui partent les mails d'écart. La lecture suit le droit
 // de lecture, l'écriture celui d'écriture — c'est un réglage d'équipe, pas un

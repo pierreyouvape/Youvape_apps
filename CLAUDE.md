@@ -886,6 +886,30 @@ prix **aligné sur `regular_price`** (prix normal, la remise WDR est exclue web)
   rangée directement dans `nextore_products`.
 - Tests : `tests/catalogSync.test.js` (cas réels de la simulation).
 
+### Réception fournisseur du site à plusieurs (PDA + PC, 03/12/2026)
+
+PDA › Réception (`/pda/reception`, droit `reception`) et l'écran PC partagent le MÊME comptage
+(`components/reception/ReceptionCounting.jsx`, `pda` = cartes). Décisions Pierre : deux personnes peuvent
+compter le même produit, **validation au PC seulement**, « Envoyer mes lignes » gardé.
+
+- **Une part par personne** (`reception_count_parts`, réception × ligne × personne), écrite en valeur absolue
+  par son seul auteur : deux appareils ne s'écrasent plus (avant, l'écran PC écrasait en silence un autre écran
+  ouvert sur la même commande). `reception_counts.units_counted` = total = somme des parts, même transaction.
+  L'écran saisit le TOTAL de la ligne (ma part = total − les autres) ; relecture toutes les 15 s, jamais pendant
+  une écriture. Le PC peut corriger la part d'un autre (`user_id`).
+- **« Envoyer mes lignes »** (`envoyerParts`) : mes pièces non envoyées entrent au stock du site TOUT DE SUITE.
+  `reception_stock_moves` posé en `sending` AVANT l'appel, `movementId = rcpt-mv-<id>` : renvoyé à l'identique
+  (« already » côté site), `units_received` n'avance qu'au passage en `sent` (`marquerEntre`, une seule fois).
+  Une part ne descend jamais sous `units_sent` (409 `ALREADY_SENT`). Sans BMS seulement.
+- **Validation (PC)** : envoie le reste par le même chemin, puis motifs / clôture / mail. Manquant et surplus se
+  jugent sur ce qui restait **à l'ouverture** de la réception (reçu − envoyé pendant la session), sinon une ligne
+  envoyée passerait en surplus. Article ajouté à la réception : attendu = compté, `qty_ordered` aligné.
+- Code scanné connu chez nous mais absent du bon → pop-up « Ajouter et compter » (`addLine` avec `count`).
+- Emplacement (PDA) : aucun → « Ajouter emplacement » ; stock à 0 → « Emplacement théorique » + « Modifier »
+  (même règle que PDA › Produit, `pdaProductModel.setLocation`).
+- Une commande garde sa place dans la liste tant qu'une réception y est ouverte (tout envoyé, reste la validation).
+- Migration `add_reception_count_parts.sql` AVANT le code (reprend les comptages ouverts).
+
 ### Catégorie d'un produit : `categoryMapService` fait autorité (27/11/2026)
 
 `products.category` / `sub_category` = UNE catégorie par produit (parent / terme). yousync prend la

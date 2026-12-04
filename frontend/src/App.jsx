@@ -53,6 +53,7 @@ const PdaInventaire = page('pda', () => import('./pages/PdaInventaire'));
 const PdaDebug = page('pda', () => import('./pages/PdaDebug'));
 const PdaPrelevement = page('pda', () => import('./pages/PdaPrelevement'));
 const PdaBoutique = page('pda', () => import('./pages/PdaBoutique'));
+const PdaReception = page('pda', () => import('./pages/PdaReception'));
 const InventoryApp = page('inventaire', () => import('./pages/InventoryApp'));
 const TransfertsApp = page('transferts', () => import('./pages/TransfertsApp'));
 const ReturnsApp = page('retours', () => import('./pages/ReturnsApp'));
@@ -109,6 +110,7 @@ const PAGE_TITLES = {
   '/pda/inventaire': 'Inventaire PDA',
   '/pda/debug': 'Diagnostic scan PDA',
   '/pda/prelevement': 'Prélèvement boutique PDA',
+  '/pda/reception': 'Réception PDA',
   '/inventaire': 'Inventaire',
   '/transferts': 'Transferts de stock',
   '/retours': 'Retours',
@@ -449,6 +451,14 @@ function App() {
             element={
               <PrivateRoute>
                 <PdaPrelevement />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/pda/reception"
+            element={
+              <PrivateRoute>
+                <PdaReception />
               </PrivateRoute>
             }
           />

@@ -28,6 +28,20 @@ const bmsCut = require('../services/bmsCut');
 /** Unités de stock attendues sur une ligne : la commande peut compter en packs. */
 const UNITS_EXPECTED = 'poi.qty_ordered * COALESCE(poi.units_per_qty, 1)';
 
+const httpError = (statusCode, message, code) => Object.assign(new Error(message), { statusCode, code });
+
+/*
+ * À PLUSIEURS (PDA + PC, 03/12/2026) : chaque personne a SA PART de chaque ligne
+ * (`reception_count_parts`) et n'écrit que la sienne, en valeur absolue. Deux
+ * appareils ne s'écrasent donc jamais, et deux personnes peuvent compter le même
+ * produit (il arrive dans plusieurs cartons). `reception_counts.units_counted`
+ * reste le TOTAL de la ligne, recalculé dans la même transaction.
+ *
+ * « Envoyer mes lignes » fait entrer au stock du site, tout de suite, les pièces
+ * de mes parts pas encore envoyées (`reception_stock_moves`). La validation, au
+ * PC, envoie le reste et sert surtout aux manquants.
+ */
+
 /**
  * La session en cours d'une commande, avec son comptage. `null` s'il n'y en a
  * pas — l'écran en ouvre alors une nouvelle.
@@ -44,11 +58,30 @@ async function getOpenSession(purchaseOrderId, db = pool) {
 
   const session = rows[0];
   const { rows: counts } = await db.query(
-    `SELECT c.purchase_order_item_id, c.bms_line_id, c.units_counted
+    `SELECT c.purchase_order_item_id, c.bms_line_id, c.units_counted,
+            COALESCE(c.units_sent, 0) AS units_sent, c.added_at_reception
        FROM reception_counts c WHERE c.session_id = $1`,
     [session.id],
   );
-  return { ...session, counts };
+  const { rows: parts } = await db.query(
+    `SELECT p.purchase_order_item_id, p.user_id, p.units_counted, p.units_sent,
+            COALESCE(u.name, split_part(u.email, '@', 1)) AS user_name
+       FROM reception_count_parts p
+       LEFT JOIN users u ON u.id = p.user_id
+      WHERE p.session_id = $1
+      ORDER BY p.updated_at`,
+    [session.id],
+  );
+  // Entrées au stock pas encore confirmées par le site (coupure, refus) :
+  // « Envoyer mes lignes » ou la validation les renvoient, à l'identique.
+  const { rows: pendingMoves } = await db.query(
+    `SELECT m.id, m.purchase_order_item_id, m.user_id, m.qty, m.status, m.error, m.product_name
+       FROM reception_stock_moves m
+      WHERE m.session_id = $1 AND m.status <> 'sent'
+      ORDER BY m.id`,
+    [session.id],
+  );
+  return { ...session, counts, parts, pending_moves: pendingMoves };
 }
 
 /**
@@ -106,6 +139,12 @@ async function openSession(purchaseOrderId, userId, db = pool) {
     return getOpenSession(purchaseOrderId, db);
   } catch (e) {
     await client.query('ROLLBACK');
+    // Deux appareils ouvrent la même commande au même instant : l'index
+    // « une seule réception ouverte » refuse le second, qui rejoint le premier.
+    if (e.code === '23505') {
+      const ouverte = await getOpenSession(purchaseOrderId, db);
+      if (ouverte) return ouverte;
+    }
     throw e;
   } finally {
     client.release();
@@ -184,23 +223,269 @@ function matchBmsLine(ligne, lignesBms, prises = new Set()) {
   return null;
 }
 
+/** Le total d'une ligne = la somme des parts (dans la transaction de l'appelant). */
+async function recalculerTotal(client, sessionId, itemId) {
+  await client.query(
+    `UPDATE reception_counts c
+        SET units_counted = COALESCE((SELECT SUM(p.units_counted) FROM reception_count_parts p
+                                       WHERE p.session_id = c.session_id
+                                         AND p.purchase_order_item_id = c.purchase_order_item_id), 0),
+            updated_at = CURRENT_TIMESTAMP
+      WHERE c.session_id = $1 AND ($2::int IS NULL OR c.purchase_order_item_id = $2)`,
+    [sessionId, itemId],
+  );
+}
+
 /**
- * Enregistre le comptage d'une ligne, en PIÈCES.
+ * Enregistre la PART d'une personne sur une ligne, en PIÈCES, en valeur absolue.
  *
  * Appelé à chaque scan : c'est ce qui rend la session reprenable. L'écran garde
  * son compteur en mémoire pour rester instantané, la base suit derrière.
+ * Chacun n'écrit que sa part (le PC peut corriger celle d'un autre : `userId`).
+ * Une part ne descend jamais sous ce qu'elle a déjà fait entrer au stock.
  */
-async function setCount(sessionId, itemId, unitsCounted, db = pool) {
+async function setCount(sessionId, itemId, unitsCounted, userId, db = pool) {
+  if (!userId) throw httpError(400, 'Utilisateur inconnu : comptage refusé');
   const units = Math.max(0, parseInt(unitsCounted, 10) || 0);
-  const { rows } = await db.query(
-    `UPDATE reception_counts
-        SET units_counted = $3, updated_at = CURRENT_TIMESTAMP
-      WHERE session_id = $1 AND purchase_order_item_id = $2
-      RETURNING purchase_order_item_id, units_counted`,
-    [sessionId, itemId, units],
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    // FOR SHARE : la validation verrouille la session pour de bon ; un scan
+    // arrivé pendant qu'elle se termine attend, puis voit « validée ».
+    const { rows: [session] } = await client.query(
+      'SELECT status FROM reception_sessions WHERE id = $1 FOR SHARE', [sessionId],
+    );
+    if (!session) throw httpError(404, 'Réception introuvable');
+    if (session.status !== 'counting') throw httpError(409, 'Cette réception n\'est plus en cours', 'NOT_COUNTING');
+    const { rows: ligne } = await client.query(
+      'SELECT 1 FROM reception_counts WHERE session_id = $1 AND purchase_order_item_id = $2 FOR UPDATE',
+      [sessionId, itemId],
+    );
+    if (ligne.length === 0) throw httpError(404, 'Ligne absente de cette réception');
+
+    const { rows: [part] } = await client.query(
+      `SELECT units_sent FROM reception_count_parts
+        WHERE session_id = $1 AND purchase_order_item_id = $2 AND user_id = $3 FOR UPDATE`,
+      [sessionId, itemId, userId],
+    );
+    const dejaEntre = part ? part.units_sent : 0;
+    if (units < dejaEntre) {
+      throw httpError(409,
+        `${dejaEntre} pièce(s) de ce comptage sont déjà entrées au stock : il ne peut pas descendre en dessous. `
+        + 'Une erreur se corrige dans le stock (PDA › Produit).', 'ALREADY_SENT');
+    }
+    if (units === 0) {
+      await client.query(
+        'DELETE FROM reception_count_parts WHERE session_id = $1 AND purchase_order_item_id = $2 AND user_id = $3',
+        [sessionId, itemId, userId],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO reception_count_parts (session_id, purchase_order_item_id, user_id, units_counted)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (session_id, purchase_order_item_id, user_id)
+         DO UPDATE SET units_counted = EXCLUDED.units_counted, updated_at = CURRENT_TIMESTAMP`,
+        [sessionId, itemId, userId, units],
+      );
+    }
+    await recalculerTotal(client, sessionId, itemId);
+    const { rows: [total] } = await client.query(
+      'SELECT units_counted FROM reception_counts WHERE session_id = $1 AND purchase_order_item_id = $2',
+      [sessionId, itemId],
+    );
+    await client.query('COMMIT');
+    return { purchase_order_item_id: itemId, units, units_counted: total.units_counted };
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * « Abandonner mes comptages » (PDA) : mes parts pas encore entrées au stock
+ * repartent à 0 (ou à ce qui est déjà entré). Les autres ne bougent pas.
+ */
+async function abandonMine(sessionId, userId, db = pool) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: [session] } = await client.query(
+      'SELECT status FROM reception_sessions WHERE id = $1 FOR SHARE', [sessionId],
+    );
+    if (!session) throw httpError(404, 'Réception introuvable');
+    if (session.status !== 'counting') throw httpError(409, 'Cette réception n\'est plus en cours', 'NOT_COUNTING');
+    const { rowCount } = await client.query(
+      `UPDATE reception_count_parts SET units_counted = units_sent, updated_at = CURRENT_TIMESTAMP
+        WHERE session_id = $1 AND user_id = $2 AND units_counted > units_sent`,
+      [sessionId, userId],
+    );
+    await client.query(
+      'DELETE FROM reception_count_parts WHERE session_id = $1 AND user_id = $2 AND units_counted = 0',
+      [sessionId, userId],
+    );
+    await recalculerTotal(client, sessionId, null);
+    await client.query('COMMIT');
+    return { lines: rowCount };
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** Un mouvement confirmé par le site : il compte enfin, une seule fois. */
+async function marquerEntre(move, stockAfter, db = pool) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rowCount } = await client.query(
+      `UPDATE reception_stock_moves
+          SET status = 'sent', error = NULL, sent_at = CURRENT_TIMESTAMP, stock_after = $2
+        WHERE id = $1 AND status <> 'sent'`,
+      [move.id, stockAfter],
+    );
+    // Deux envois simultanés du même mouvement (validation pendant un « Envoyer
+    // mes lignes ») : le site répond « already » au second, et seul le premier
+    // à passer ici fait avancer le reçu.
+    if (rowCount > 0) {
+      // LES PIÈCES S'AJOUTENT AUX PIÈCES (cf. validateSession) ; qty_received
+      // reste tenue dans l'unité de la ligne.
+      await client.query(
+        `UPDATE purchase_order_items
+            SET units_received = COALESCE(units_received, 0) + $2,
+                qty_received = ROUND(
+                  (COALESCE(units_received, 0) + $2)::numeric
+                  / GREATEST(COALESCE(units_per_qty, 1), 1)
+                ),
+                updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1`,
+        [move.purchase_order_item_id, move.qty],
+      );
+      await client.query(
+        `UPDATE reception_counts SET units_sent = COALESCE(units_sent, 0) + $3
+          WHERE session_id = $1 AND purchase_order_item_id = $2`,
+        [move.session_id, move.purchase_order_item_id, move.qty],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Fait entrer au stock du site les pièces comptées et pas encore envoyées —
+ * celles d'une personne (`userId`, « Envoyer mes lignes ») ou de tout le monde
+ * (`userId` null, la validation).
+ *
+ * 1. Les pièces sont prises dans un mouvement posé en `sending` AVANT l'appel au
+ *    site, et la part avance d'autant (elle ne pourra plus descendre en dessous).
+ * 2. Chaque mouvement non confirmé part avec un identifiant stable
+ *    (`rcpt-mv-<id>`) : ceux d'un essai précédent sont renvoyés à l'identique, et
+ *    le site répond « already » s'il les avait déjà pris. Rien n'entre deux fois.
+ *
+ * Un échec laisse le mouvement en `error`, renvoyé au prochain essai ; les
+ * autres lignes passent quand même. Renvoie { pieces, lines, errors }.
+ */
+async function envoyerParts(sessionId, { userId = null, actorId = null } = {}, db = pool) {
+  if (!(await bmsCut.isCut())) {
+    throw httpError(409, 'L\'entrée en stock au fil de l\'eau n\'existe que sans BMS : validez la réception.', 'BMS_NOT_CUT');
+  }
+  const siteStock = require('../services/siteStock');
+  const sansSku = [];
+
+  const client = await db.connect();
+  let session;
+  try {
+    await client.query('BEGIN');
+    ({ rows: [session] } = await client.query(
+      'SELECT * FROM reception_sessions WHERE id = $1 FOR UPDATE', [sessionId],
+    ));
+    if (!session) throw httpError(404, 'Réception introuvable');
+    if (session.status !== 'counting') throw httpError(409, 'Cette réception n\'est plus en cours', 'NOT_COUNTING');
+
+    const { rows: parts } = await client.query(
+      `SELECT p.purchase_order_item_id, p.user_id, p.units_counted, p.units_sent,
+              COALESCE(pr.post_title, poi.product_name) AS product_name, pr.sku
+         FROM reception_count_parts p
+         JOIN purchase_order_items poi ON poi.id = p.purchase_order_item_id
+         LEFT JOIN products pr ON pr.id = poi.product_id
+        WHERE p.session_id = $1 AND ($2::int IS NULL OR p.user_id = $2)
+          AND p.units_counted > p.units_sent
+        FOR UPDATE OF p`,
+      [sessionId, userId],
+    );
+    for (const p of parts) {
+      if (!p.sku) { sansSku.push(`${p.product_name || `ligne ${p.purchase_order_item_id}`} : produit sans SKU, inconnu du site`); continue; }
+      await client.query(
+        `INSERT INTO reception_stock_moves
+           (session_id, purchase_order_item_id, user_id, sent_by, sku, product_name, qty)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [sessionId, p.purchase_order_item_id, p.user_id, actorId, p.sku, p.product_name, p.units_counted - p.units_sent],
+      );
+      await client.query(
+        `UPDATE reception_count_parts SET units_sent = units_counted
+          WHERE session_id = $1 AND purchase_order_item_id = $2 AND user_id = $3`,
+        [sessionId, p.purchase_order_item_id, p.user_id],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+
+  const { rows: moves } = await db.query(
+    `SELECT m.*, po.order_number, sup.name AS supplier_name,
+            COALESCE(u.name, split_part(u.email, '@', 1)) AS person
+       FROM reception_stock_moves m
+       JOIN purchase_orders po ON po.id = $3
+       LEFT JOIN suppliers sup ON sup.id = po.supplier_id
+       LEFT JOIN users u ON u.id = m.user_id
+      WHERE m.session_id = $1 AND m.status <> 'sent' AND ($2::int IS NULL OR m.user_id = $2)
+      ORDER BY m.id`,
+    [sessionId, userId, session.purchase_order_id],
   );
-  if (rows.length === 0) throw new Error('Ligne absente de cette réception');
-  return rows[0];
+
+  let pieces = 0;
+  const lines = [];
+  const errors = [...sansSku];
+  for (const m of moves) {
+    const reference = m.order_number || `commande ${session.purchase_order_id}`;
+    try {
+      const out = await siteStock.returnToSite({
+        sku: m.sku,
+        qty: m.qty,
+        comment: ['Réception', reference, m.supplier_name, m.person].filter(Boolean).join(' · '),
+        movementId: `rcpt-mv-${m.id}`,
+        journal: {
+          kind: 'reception',
+          label: 'Réception fournisseur',
+          reference,
+          supplier: m.supplier_name || null,
+          person: m.person || null,
+        },
+      });
+      await marquerEntre(m, out.stockAfter ?? null, db);
+      pieces += m.qty;
+      lines.push({ item: m.purchase_order_item_id, sku: m.sku, qty: m.qty, stockAfter: out.stockAfter ?? null });
+    } catch (error) {
+      await db.query(
+        `UPDATE reception_stock_moves SET status = 'error', error = $2 WHERE id = $1 AND status <> 'sent'`,
+        [m.id, error.message],
+      ).catch(() => {});
+      errors.push(`${m.product_name || m.sku} (${m.qty}) : ${error.message}`);
+    }
+  }
+  return { pieces, lines, errors };
 }
 
 /**
@@ -275,59 +560,6 @@ function normaliserMotifs(motifs) {
   return propre;
 }
 
-/**
- * BMS coupé : chaque ligne comptée entre au stock du site. Tout ou rien côté
- * enregistrement : si une seule ligne échoue, on lève AVANT d'écrire quoi que ce
- * soit chez nous ; les lignes déjà passées reviendront « already » à la
- * revalidation (même identifiant), sans doubler le stock.
- */
-async function envoyerAuSite(session, lignes, userId, db = pool) {
-  const siteStock = require('../services/siteStock');
-  const { rows: [po] } = await db.query(
-    `SELECT po.order_number, po.bms_po_id, s.name AS supplier_name,
-            (SELECT name FROM users WHERE id = $2) AS user_name
-       FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id
-      WHERE po.id = $1`,
-    [session.purchase_order_id, userId || null],
-  );
-  const reference = po?.order_number || `commande ${session.purchase_order_id}`;
-  const echecs = [];
-  const faits = [];
-  for (const l of lignes) {
-    const nom = l.supplier_sku || l.product_name || `ligne ${l.purchase_order_item_id}`;
-    if (!l.product_sku) {
-      echecs.push(`${nom} : produit sans SKU, inconnu du site`);
-      continue;
-    }
-    try {
-      const out = await siteStock.returnToSite({
-        sku: l.product_sku,
-        qty: l.units_counted,
-        comment: ['Réception', reference, po?.supplier_name, po?.user_name].filter(Boolean).join(' · '),
-        movementId: `rcpt-${session.id}-${l.purchase_order_item_id}`,
-        journal: {
-          kind: 'reception',
-          label: 'Réception fournisseur',
-          reference,
-          supplier: po?.supplier_name || null,
-          person: po?.user_name || null,
-        },
-      });
-      faits.push({ item: l.purchase_order_item_id, sku: l.product_sku, qty: l.units_counted, ref: out.ref, stockAfter: out.stockAfter });
-    } catch (error) {
-      echecs.push(`${nom} : ${error.message}`);
-    }
-  }
-  if (echecs.length) {
-    throw new Error(
-      `${echecs.length} ligne(s) ne sont pas entrées au stock du site, la réception n'est pas enregistrée :\n`
-      + echecs.join('\n')
-      + `\n\nLe comptage est conservé. Revalider est sans risque : les ${faits.length} ligne(s) déjà entrées ne le seront pas deux fois.`,
-    );
-  }
-  return { site: true, lines: faits };
-}
-
 async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   const motifsParItem = normaliserMotifs(motifs);
   const { rows: sessions } = await db.query(
@@ -345,6 +577,7 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   // déclencher. Ne lire que `units_counted > 0` le rendait invisible.
   const { rows: toutes } = await db.query(
     `SELECT c.purchase_order_item_id, c.bms_line_id, c.units_counted, c.added_at_reception,
+            COALESCE(c.units_sent, 0) AS units_sent_session,
             poi.supplier_sku, poi.product_name, ${UNITS_EXPECTED} AS units_expected,
             (SELECT p.sku FROM products p WHERE p.id = poi.product_id) AS product_sku,
             COALESCE(poi.units_received, 0) AS units_received,
@@ -365,7 +598,19 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   // zéro et ne manquent pas. Le total les déclarait manquantes, l'écran ne
   // proposait aucun motif pour elles, et la validation était impossible
   // (XKVGXPIDD, 07/10/2026).
-  const restantDe = (l) => Math.max(0, Number(l.units_expected) - Number(l.units_received));
+  //
+  // « Ce qui reste » = ce qui restait À L'OUVERTURE de cette réception : les
+  // pièces déjà entrées par « Envoyer mes lignes » sont dans units_received, on
+  // les en retire (sinon une ligne envoyée passerait en surplus).
+  // Article AJOUTÉ à la réception : on attend ce qu'on en a compté (scanné carton
+  // après carton, il dépasserait la quantité posée au 1er scan).
+  const restantDe = (l) => {
+    const recuAvant = Number(l.units_received) - Number(l.units_sent_session || 0);
+    const attendu = l.added_at_reception
+      ? Math.max(Number(l.units_expected), Number(l.units_counted))
+      : Number(l.units_expected);
+    return Math.max(0, attendu - recuAvant);
+  };
   const manquants = toutes.filter((l) => l.units_counted < restantDe(l));
   const surplus = toutes.filter((l) => l.units_counted > restantDe(l));
   // Les articles AJOUTÉS pendant la réception (absents du bon) : la ligne est
@@ -388,7 +633,17 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   const envoye = new Map(lignes.map((l) => [l.purchase_order_item_id, l.units_counted]));
   const nonEnvoyes = [];
   if (coupe) {
-    reponse = await envoyerAuSite(session, lignes, userId, db);
+    // Le reste des parts entre au stock (et ce qu'un « Envoyer mes lignes »
+    // n'avait pas pu faire passer est renvoyé à l'identique).
+    const envoi = await envoyerParts(sessionId, { actorId: userId }, db);
+    if (envoi.errors.length > 0) {
+      throw new Error(
+        `${envoi.errors.length} ligne(s) ne sont pas entrées au stock du site, la réception n'est pas validée :\n`
+        + envoi.errors.join('\n')
+        + `\n\nLe comptage est conservé. Revalider est sans risque : ce qui est déjà entré ne le sera pas deux fois.`,
+      );
+    }
+    reponse = { site: true, lines: envoi.lines };
   } else {
   const sansLien = lignes.filter((l) => !l.bms_line_id);
   if (sansLien.length > 0) {
@@ -464,7 +719,40 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
   const client = await db.connect();
   try {
     await client.query('BEGIN');
-    for (const l of lignes) {
+    // Plus aucun scan à partir d'ici (setCount attend ce verrou, puis voit
+    // « validée »).
+    const { rows: [verrou] } = await client.query(
+      'SELECT status FROM reception_sessions WHERE id = $1 FOR UPDATE', [sessionId],
+    );
+    if (verrou.status !== 'counting') {
+      throw Object.assign(new Error('Cette réception vient d\'être validée ou abandonnée'), { avantEnregistrement: true });
+    }
+    if (coupe) {
+      // Un comptage arrivé pendant l'envoi ne serait ni entré ni jugé : on le dit.
+      const { rows: bouge } = await client.query(
+        `SELECT 1 FROM reception_count_parts WHERE session_id = $1 AND units_counted > units_sent
+         UNION ALL
+         SELECT 1 FROM reception_stock_moves WHERE session_id = $1 AND status <> 'sent'
+         LIMIT 1`,
+        [sessionId],
+      );
+      if (bouge.length > 0) {
+        throw Object.assign(new Error('Quelqu\'un a compté pendant la validation : relisez les écarts et revalidez.'), { avantEnregistrement: true });
+      }
+      // Article ajouté à la réception : on l'a « commandé » tel qu'il est arrivé.
+      await client.query(
+        `UPDATE purchase_order_items poi
+            SET qty_ordered = c.units_counted, updated_at = CURRENT_TIMESTAMP
+           FROM reception_counts c
+          WHERE c.session_id = $1 AND c.purchase_order_item_id = poi.id
+            AND c.added_at_reception AND COALESCE(poi.units_per_qty, 1) = 1
+            AND c.units_counted > poi.qty_ordered`,
+        [sessionId],
+      );
+    }
+    // Avec BMS : les pièces s'ajoutent ici. Sans BMS, elles l'ont été à leur
+    // entrée au stock du site (marquerEntre), mouvement par mouvement.
+    for (const l of (coupe ? [] : lignes)) {
       // Ce qui est PARTI, pas ce qui a été compté : quand BMS a plafonné, les
       // deux diffèrent, et c'est le stock qui aurait menti.
       const parti = envoye.get(l.purchase_order_item_id) || 0;
@@ -544,6 +832,7 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
+    if (e.avantEnregistrement) throw e;
     // L'envoi, lui, a bien eu lieu et ne s'annule pas : on le dit.
     if (coupe) {
       throw new Error(
@@ -555,6 +844,8 @@ async function validateSession(sessionId, userId, motifs = {}, db = pool) {
       `La réception est PARTIE dans BMS mais n'a pas pu être enregistrée chez nous (${e.message}). `
       + 'Ne pas la renvoyer : le stock BMS est déjà à jour.',
     );
+  } finally {
+    client.release();
   }
 
   const decrire = (l) => ({
@@ -693,6 +984,14 @@ async function historiqueReceptions(purchaseOrderId, db = pool) {
 
 /** Abandonne une session : le comptage est perdu, la commande repart à neuf. */
 async function abandonSession(sessionId, db = pool) {
+  // Une entrée au stock en attente a peut-être eu lieu : on ne laisse pas la
+  // réception partir avec (personne ne la renverrait plus).
+  const { rows: enAttente } = await db.query(
+    `SELECT 1 FROM reception_stock_moves WHERE session_id = $1 AND status <> 'sent' LIMIT 1`, [sessionId],
+  );
+  if (enAttente.length > 0) {
+    throw httpError(409, 'Des pièces attendent encore leur entrée au stock : renvoyez-les (« Envoyer mes lignes » ou la validation) avant d\'abandonner.');
+  }
   const { rows } = await db.query(
     `UPDATE reception_sessions SET status = 'abandoned', updated_at = CURRENT_TIMESTAMP
       WHERE id = $1 AND status = 'counting' RETURNING id`,
@@ -935,7 +1234,7 @@ async function trouverProduitBms(sku, bmsSupplierId) {
  * La ligne est créée en PIÈCES avec un conditionnement de 1, comme toutes les
  * autres : c'est la seule forme où le stock de BMS et ses compteurs s'accordent.
  */
-async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
+async function addLine(sessionId, { productId, qty, unitPrice, countFor = null }, db = pool) {
   const { rows: sessions } = await db.query(
     'SELECT * FROM reception_sessions WHERE id = $1', [sessionId],
   );
@@ -1029,9 +1328,18 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
       // ne disait rien d'un article qu'on n'avait pas commandé (CGWZWKGPZ).
       `INSERT INTO reception_counts
          (session_id, purchase_order_item_id, bms_line_id, units_counted, added_at_reception)
-       VALUES ($1, $2, $3, 0, true)`,
-      [sessionId, ligne.id, ligneBms.id || null],
+       VALUES ($1, $2, $3, $4, true)`,
+      [sessionId, ligne.id, ligneBms.id || null, countFor ? pieces : 0],
     );
+    // Ajouté depuis un scan (PDA) : l'article est en main, il est compté d'office
+    // dans la part de qui l'a scanné.
+    if (countFor) {
+      await client.query(
+        `INSERT INTO reception_count_parts (session_id, purchase_order_item_id, user_id, units_counted)
+         VALUES ($1, $2, $3, $4)`,
+        [sessionId, ligne.id, countFor, pieces],
+      );
+    }
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -1040,6 +1348,8 @@ async function addLine(sessionId, { productId, qty, unitPrice }, db = pool) {
       `La ligne est CRÉÉE dans BMS mais pas chez nous (${e.message}). `
       + 'Utilisez « Recharger depuis BMS » pour la reprendre.',
     );
+  } finally {
+    client.release();
   }
 
   return getOpenSession(session.purchase_order_id, db);
@@ -1054,6 +1364,8 @@ module.exports = {
   fetchBmsLinesFull,
   validateSession,
   abandonSession,
+  abandonMine,
+  envoyerParts,
   getOpenSession,
   openSession,
   setCount,
