@@ -264,7 +264,7 @@ const BrandsStatsTab = () => {
             }}
           />
           <datalist id="yv-brands-list">
-            {[...new Set(brands.map((r) => r.brand).filter(Boolean))].sort().map((v) => (
+            {[...new Set(salesRows.map((r) => r.brand).filter(Boolean))].sort().map((v) => (
               <option key={v} value={v} />
             ))}
           </datalist>

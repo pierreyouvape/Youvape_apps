@@ -281,7 +281,7 @@ const CategoriesStatsTab = () => {
             }}
           />
           <datalist id="yv-categories-list">
-            {[...new Set(categories.map((r) => r.category).filter(Boolean))].sort().map((v) => (
+            {[...new Set(salesRows.map((r) => r.category).filter(Boolean))].sort().map((v) => (
               <option key={v} value={v} />
             ))}
           </datalist>
