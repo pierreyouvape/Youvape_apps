@@ -850,9 +850,31 @@ const markTreated = (id, userId, outcome, outcomeRef, extraSql = '', extraParams
     [id, outcome, outcomeRef, userId, ...extraParams]
   );
 
+/**
+ * Disponible d'un produit pour un renvoi. Avant la coupure : BMS. Depuis
+ * (02/12/2026) : le stock WooCommerce, LU EN DIRECT sur le site (WC le baisse
+ * lui-même au paiement, c'est donc le disponible). Site injoignable ou produit
+ * sans suivi de stock côté site : repli sur notre copie (`products.stock`,
+ * rafraîchie par la synchro), pour ne jamais bloquer un renvoi sur une panne.
+ */
+const replacementAvailable = async (sku) => {
+  if (await require('../services/bmsCut').isCut()) {
+    const p = await require('../services/siteStock').productBySku(sku);
+    if (p?.wp_product_id) {
+      try {
+        const live = await require('../services/logistiqueService').readProductStock(p.wp_product_id);
+        if (live != null) return live;
+      } catch (error) {
+        console.warn(`[retours] stock du site illisible pour ${sku}, copie locale utilisée : ${error.message}`);
+      }
+    }
+  }
+  return (await readBmsStock(sku)).available;
+};
+
 // Autres déclinaisons publiées du même produit : une rupture se remplace par
 // une autre couleur (Pierre, 14/10/2026). Stock de notre base, rafraîchi par la
-// synchro ; le stock BMS de la déclinaison choisie est relu avant de commander.
+// synchro ; le stock de la déclinaison choisie est relu avant de commander.
 const SIBLINGS_SQL = `
   SELECT s.id, s.sku, s.post_title AS name, s.stock
     FROM products s
@@ -860,7 +882,7 @@ const SIBLINGS_SQL = `
      AND s.post_status = 'publish' AND s.wc_deleted_at IS NULL AND COALESCE(s.sku, '') <> ''
    ORDER BY s.post_title`;
 
-/** Articles proposés au renvoi : les pièces retournées (pas les packs), stock BMS lu à l'instant. */
+/** Articles proposés au renvoi : les pièces retournées (pas les packs), stock lu à l'instant. */
 const replacementPreview = async (id) => {
   const r = await loadForAction(id);
   const { rows: lines } = await pool.query(
@@ -875,7 +897,7 @@ const replacementPreview = async (id) => {
     let available = null;
     let stockError = null;
     try {
-      available = (await readBmsStock(l.sku)).available;
+      available = await replacementAvailable(l.sku);
     } catch (error) {
       stockError = error.message;
     }
@@ -899,11 +921,11 @@ const replacementMethods = async () => (await shippingMethodMapModel.listActive(
   .map(m => ({ method: m.denomination, network: relayNetwork(m) }))
   .sort((a, b) => a.method.localeCompare(b.method, 'fr'));
 
-/** Stock BMS d'une déclinaison choisie à la place, lu à l'instant. */
+/** Stock d'une déclinaison choisie à la place, lu à l'instant. */
 const productStock = async (productId) => {
   const { rows: [p] } = await pool.query('SELECT sku FROM products WHERE id = $1', [productId]);
   if (!p?.sku) throw httpError(404, 'Produit introuvable.');
-  return { available: (await readBmsStock(p.sku)).available };
+  return { available: await replacementAvailable(p.sku) };
 };
 
 // Métas WooCommerce du point relais (plugins WMS Mondial Relay / Chronopost,
@@ -1043,12 +1065,12 @@ const createReplacement = async (id, items, user, method = null) => {
 
   const short = [];
   for (const l of lines) {
-    const { available } = await readBmsStock(l.sku);
+    const available = await replacementAvailable(l.sku);
     if (available < wanted.get(l.id)) short.push(`${l.name} : ${available} dispo`);
   }
   if (short.length) {
     throw httpError(400, lost
-      ? `Stock BMS insuffisant, on ne peut pas renvoyer — ${short.join(' ; ')}.`
+      ? `Stock insuffisant, on ne peut pas renvoyer — ${short.join(' ; ')}.`
       : `Stock insuffisant — ${short.join(' ; ')}.`);
   }
 
